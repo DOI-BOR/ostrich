@@ -1170,7 +1170,7 @@ void Algorithm::SendWorkerParameters(int workerRank, int alternativeIndex, std::
             // Real value. Transformation is permitted.
             parametersTemp.push_back(param->ConvertOutVal(parametersRegular[entryParameter]));
         } else {
-            // Integer value. Transformation is not permitted. Send the rounded, clamped value stored by the parameter group
+            // Integer value. Send the rounded, clamped value stored by the parameter group
             parametersTemp.push_back(param->GetEstimatedValueTransformed());
         }
     }
