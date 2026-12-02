@@ -997,7 +997,7 @@ void GeneticAlgorithm::Optimize(void) {
         m_CurStop = fabs((medianOBjective - m_BestObjectiveIteration) / medianOBjective);
 
         // Set the best alternative from the index
-        if (m_BestObjectiveIteration < m_BestObjective) {
+        if (m_BestAlternative.empty() || m_BestObjectiveIteration < m_BestObjective) {
             m_BestObjective = m_BestObjectiveIteration;
             m_BestAlternative = samples[m_BestObjectiveIndexIteration];
         }
