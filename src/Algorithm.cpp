@@ -1170,8 +1170,8 @@ void Algorithm::SendWorkerParameters(int workerRank, int alternativeIndex, std::
             // Real value. Transformation is permitted.
             parametersTemp.push_back(param->ConvertOutVal(parametersRegular[entryParameter]));
         } else {
-            // Integer value. Transformation is not permitted
-            parametersTemp.push_back(parametersRegular[entryParameter]);
+            // Integer value. Transformation is not permitted. Send the rounded, clamped value stored by the parameter group
+            parametersTemp.push_back(param->GetEstimatedValueTransformed());
         }
     }
 
@@ -1640,13 +1640,19 @@ void Algorithm::ManageMultiObjectiveIterations(std::vector<std::vector<double>> 
 std::vector<double> Algorithm::AddTiedParametersToAlternative(std::vector<double> parameters) {
 
     // Need to introduce tied parameters here
-// Set the alternative values into the parameter object
+    // Set the alternative values into the parameter object
     for (int entryParameter = 0; entryParameter < m_pParamGroup->GetNumParams(); entryParameter++) {
         // Get the parameter
         ParameterABC* temp = m_pParamGroup->GetParamPtr(entryParameter);
 
         // Set the value into the parameter
         temp->SetEstimatedValueTransformed(parameters[entryParameter]);
+
+        // Integer value. Use the rounded, clamped value stored by the parameter
+        // so the model receives exactly what OSTRICH records
+        if (entryParameter >= m_pParamGroup->GetNumRealParams()) {
+            parameters[entryParameter] = temp->GetEstimatedValueTransformed();
+        }
     }
 
     // Get the tied parameter values
