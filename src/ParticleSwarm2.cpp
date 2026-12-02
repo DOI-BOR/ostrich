@@ -424,7 +424,7 @@ void ParticleSwarm::Optimize(void) {
     }
 
     double median = CalcSwarmMedian(objectives);
-    m_CurStop = fabs((median - m_BestObjective) / median);
+    m_CurStop = CalculateConvergence(median);
 
     // Set the values into the pointer groups
     for (int entryParam = 0; entryParam < numberOfParameters; entryParam++) {
@@ -459,7 +459,7 @@ void ParticleSwarm::Optimize(void) {
         }
 
         median = CalcSwarmMedian(objectives);
-        m_CurStop = fabs((median - m_BestObjective) / median);
+        m_CurStop = CalculateConvergence(median);
 
         // Set the values into the pointer groups
         for (int entryParam = 0; entryParam < numberOfParameters; entryParam++) {
