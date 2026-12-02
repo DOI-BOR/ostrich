@@ -1,91 +1,562 @@
-/******************************************************************************
-File      : Utility.cpp
-Author    : L. Shawn Matott and Vijaykumar Raghavan
-Copyright : 2003, L. Shawn Matott and Vijaykumar Raghavan
-
-This file contains a bunch of useful c-style routines, ranging from matrix 
-mathematics to string manipulation.
-
-Version History
-06-12-03    lsm   added copyright information and initial comments.
-08-20-03    lsm   created version history field and updated comments.
-10-27-03    lsm   Removed all input files except model input file.
-11-25-03    lsm   Added string reverse function
-03-05-04    lsm   added PSO, fixed filename parse error in obs. parse
-                  added support for alternative tokens
-03-24-04    lsm   added PSO-LevMar hybrid
-07-08-04    lsm   GetNxtDataLine() will skip over blank lines
-08-17-04    lsm   Added string replace and string occurence functions.
-                  RAM fragmentation fixes.
-11-30-04    lsm   Replaced calls to time() with MyTime()
-11-07-05    lsm   Added MyRand() which takes into account processor type and
-                  RAND_MAX value. Also added support for GRID, BGA, VSA and CSA
-                  programs.
-01-01-07    lsm   Added support for temporary input files which store
-                  copies of the surrogate sections of the input file.
-******************************************************************************/
+// MPI must be included first so the stub or real MPI headers set up their types
 #include <mpi.h>
-#include <math.h>
-#include <time.h>
-#include <ctype.h>
-#include <stdlib.h>
-#include <string.h>
 
-#include "AccessConverter.h"
-#include "ADOConnection.h"
+// Algorithms and containers: std::transform, std::reverse, std::array
+#include <algorithm>
+#include <array>
 
+// Character, time and math support: std::tolower, std::chrono, std::pow
+#include <cctype>
+#include <chrono>
+#include <cmath>
+
+// C library facilities still required by the public interface (FILE *, qsort, rand)
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+
+// File handling: std::filesystem::remove, std::ifstream / std::ofstream
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+
+// Ownership and string handling: std::unique_ptr, std::string, std::string_view
+#include <memory>
+#include <sstream>
+#include <string>
+#include <string_view>
+
+// Error codes for non-throwing filesystem calls, and dynamic arrays
+#include <system_error>
+#include <vector>
+
+// Ostrich headers for statistics, the public utility interface, and error handling
 #include "StatUtility.h"
 #include "Utility.h"
 #include "Exception.h"
 
-#ifndef _WIN32
-   #include <sys/time.h>
-#endif
+/******************************************************************************
+File-private state and helpers.
 
-#ifdef _WIN32
-  #include <string>
-  using namespace std;
-#endif
+Everything in this unnamed namespace is visible only inside Utility.cpp. The
+public functions declared in Utility.h keep their original C-style signatures
+because roughly seventy other source files call them that way.
+******************************************************************************/
+namespace {
 
 /*
-Global strings, these strings are set by command line arguments 
-or by the Ostrich configuration file.
+Global strings, these strings are set by command line arguments or by the
+Ostrich configuration file. They remain fixed-size writable char arrays because
+callers write into them directly (e.g. strcpy(GetOstFileName(), "OstIn.txt")).
 */
-char gOstExePath[DEF_STR_SZ]; //the path to Ostrich.exe
-char gOstFileName[DEF_STR_SZ];
-char gExeDirName[DEF_STR_SZ];  //set by cfg file (or defaults to ".")
-char gInFileName[DEF_STR_SZ]; //set internally, main configuration file
-char gSrgFileName[DEF_STR_SZ]; //set internally, surrogate module configuration file
-char gDynFileName[DEF_STR_SZ]; //set internally, surrogate model configuration file
-char gOstExeOut[DEF_STR_SZ]; 
-bool gOstExeOutInitialized = false;
+char gOstExePath[DEF_STR_SZ] = "";  // the path to Ostrich.exe
+char gOstFileName[DEF_STR_SZ] = ""; // main input file name (usually OstIn.txt)
+char gExeDirName[DEF_STR_SZ] = "";  // set by cfg file (or defaults to ".")
+char gInFileName[DEF_STR_SZ] = "";  // set internally, main configuration file
+char gSrgFileName[DEF_STR_SZ] = ""; // set internally, surrogate module configuration file
+char gDynFileName[DEF_STR_SZ] = ""; // set internally, surrogate model configuration file
+char gOstExeOut[DEF_STR_SZ] = "";   // file receiving model stdout and stderr
+bool gOstExeOutInitialized = false; // true once gOstExeOut has been resolved
 
 /* ----------------
-Global random seed.
+Global random seed state.
 ------------------ */
-bool         gSeedInitialized = false;
-unsigned int gRandomSeed = 258;
-unsigned int gRandomIndex = 0;
-int gNumRandoms = 0;
-unsigned int * gRandomNumbers = NULL;
+bool gSeedInitialized = false;            // true once the seed has been read or set
+unsigned int gRandomSeed = 258;           // default seed if none is configured
+unsigned int gRandomIndex = 0;            // position in the pre-generated random list
+std::vector<unsigned int> gRandomNumbers; // optional pre-generated random numbers
 
 /* -----------------
-Whether or not a multi-objective algorithm has been selected
+Whether or not a multi-objective algorithm has been selected.
 -------------------- */
-bool gAlgIsMO;
+bool gAlgIsMO = false;
 
-/* -----------------
-Whether or not to synchronize asynchronous receives
--------------------- */
-bool gSynchReceives;
+// The optimization or analysis program selected in the input file
+ProgramType gProgChoice{};
 
-ProgramType gProgChoice;
-
-/* 
-Global storage for line of input.
+/*
+Global storage for the current line of input. The buffer is shared with the
+token search routines (FindToken, CheckToken, GetNxtDataLine) and is returned
+to callers by GetCurDataLine(), so it must stay a contiguous char buffer.
 */
-char * gLine = NULL;
-int gLineSize = 0;
+std::vector<char> gLine;
+
+/******************************************************************************
+FileCloser / FilePtr
+
+Lets std::unique_ptr own a C stdio FILE handle so it is closed automatically.
+FILE handles are still needed where a handle is passed to the shared token
+search routines, which take a FILE * as part of the public interface.
+******************************************************************************/
+struct FileCloser {
+   // Close the file when the owning unique_ptr goes out of scope
+   void operator()(FILE * pFile) const {
+      if (pFile != nullptr) {
+         std::fclose(pFile);
+      }
+   }
+};
+using FilePtr = std::unique_ptr<FILE, FileCloser>;
+
+/******************************************************************************
+OpenFile()
+
+Open a C stdio file and wrap it so that it is closed automatically.
+******************************************************************************/
+FilePtr OpenFile(const char * pName, const char * pMode) {
+   // A null result is returned as an empty FilePtr, which tests false
+   return FilePtr(std::fopen(pName, pMode));
+} /* end OpenFile() */
+
+/******************************************************************************
+LineBufferSize()
+
+Size of the shared line buffer, in the int form expected by fgets().
+******************************************************************************/
+int LineBufferSize() {
+   // fgets() takes an int count, so narrow the vector size explicitly
+   return static_cast<int>(gLine.size());
+} /* end LineBufferSize() */
+
+/******************************************************************************
+CopyToBuffer()
+
+Copy text into one of the fixed-size global buffers, truncating if necessary
+so the buffer can never overflow.
+******************************************************************************/
+template <std::size_t N>
+void CopyToBuffer(char (&dest)[N], std::string_view src) {
+   // Leave room for the terminating null character
+   const std::size_t count = (std::min)(src.size(), N - 1);
+
+   // Copy the characters and terminate the string
+   std::copy_n(src.data(), count, dest);
+   dest[count] = NULLSTR;
+} /* end CopyToBuffer() */
+
+/******************************************************************************
+WriteToCallerBuffer()
+
+Copy text into a buffer supplied by a caller of the public interface. As with
+the original strcpy() based code, the caller is responsible for providing a
+buffer large enough to hold the result.
+******************************************************************************/
+void WriteToCallerBuffer(char * pDest, std::string_view src) {
+   // Copy the characters, then add the terminating null character
+   std::copy_n(src.data(), src.size(), pDest);
+   pDest[src.size()] = NULLSTR;
+} /* end WriteToCallerBuffer() */
+
+/******************************************************************************
+IsWhitespace()
+
+Returns true if char is whitespace, false otherwise.
+******************************************************************************/
+bool IsWhitespace(char c) {
+   // Space, tab, newline and carriage return count as whitespace
+   return (c == ' ') || (c == '\t') || (c == '\n') || (c == '\r');
+} /* end IsWhitespace() */
+
+// The whitespace characters removed by Trimmed() and MyTrim() (same set as IsWhitespace())
+constexpr std::string_view kWhitespace = " \t\r\n";
+
+/******************************************************************************
+Trimmed()
+
+Return a copy of the text with leading and trailing whitespace removed.
+******************************************************************************/
+std::string Trimmed(std::string_view text) {
+   // Find the first non-whitespace character; none means the result is empty
+   const std::size_t first = text.find_first_not_of(kWhitespace);
+   if (first == std::string_view::npos) {
+      return std::string();
+   }
+
+   // Find the last non-whitespace character and return everything in between
+   const std::size_t last = text.find_last_not_of(kWhitespace);
+   return std::string(text.substr(first, last - first + 1));
+} /* end Trimmed() */
+
+/******************************************************************************
+ToLower()
+
+Return a lower-case copy of the text.
+******************************************************************************/
+std::string ToLower(std::string text) {
+   // Convert through unsigned char so non-ASCII bytes are handled safely
+   std::transform(text.begin(), text.end(), text.begin(),
+                  [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+   return text;
+} /* end ToLower() */
+
+/******************************************************************************
+StartsWith() / Contains() / IsCommentLine() / StartsWithDigit()
+
+Small predicates used when scanning input lines.
+******************************************************************************/
+bool StartsWith(std::string_view text, std::string_view prefix) {
+   // Equivalent to strncmp(text, prefix, strlen(prefix)) == 0
+   return text.substr(0, prefix.size()) == prefix;
+} /* end StartsWith() */
+
+bool Contains(std::string_view text, std::string_view token) {
+   // Equivalent to strstr(text, token) != NULL
+   return text.find(token) != std::string_view::npos;
+} /* end Contains() */
+
+bool IsCommentLine(std::string_view line) {
+   // Ostrich comment lines begin with a '#' in the first column
+   return (!line.empty()) && (line[0] == '#');
+} /* end IsCommentLine() */
+
+bool StartsWithDigit(std::string_view line) {
+   // Data rows in OstModel*.txt files begin with a numeric run counter
+   return (!line.empty()) && (line[0] >= '0') && (line[0] <= '9');
+} /* end StartsWithDigit() */
+
+/******************************************************************************
+ExtractToken()
+
+Shared implementation of ExtractString(). Reads the next whitespace-delimited
+token starting at pLine into 'token'.
+
+Returns the index just past the token, or -1 if the end of the line or string
+was reached while reading the token (the token is still returned).
+******************************************************************************/
+int ExtractToken(const char * pLine, std::string & token) {
+   token.clear();
+   int i = 0;
+
+   // Skip any leading spaces or tabs
+   while ((pLine[i] == ' ') || (pLine[i] == '\t')) {
+      i++;
+   }
+
+   // Read characters until more whitespace is found
+   while ((pLine[i] != ' ') && (pLine[i] != '\t')) {
+      // End of string or end of line: report it with -1
+      if ((pLine[i] == NULLSTR) || (pLine[i] == '\n') || (pLine[i] == '\r')) {
+         return -1;
+      }
+
+      // Append the character to the token and move on
+      token.push_back(pLine[i]);
+      i++;
+   }
+
+   return i;
+} /* end ExtractToken() */
+
+/******************************************************************************
+AdvancePosition()
+
+Move a parse position by the value returned from ExtractToken(). The original
+code added the result directly to a char pointer, so a result of -1 stepped
+back one character. That behaviour is kept, but the position is never allowed
+to move before the start of the buffer (which was undefined behaviour).
+******************************************************************************/
+std::size_t AdvancePosition(std::size_t pos, int offset) {
+   // Compute the new position using a signed type so a step back is possible
+   const long long next = static_cast<long long>(pos) + offset;
+
+   // Clamp at the start of the buffer
+   return (next < 0) ? 0 : static_cast<std::size_t>(next);
+} /* end AdvancePosition() */
+
+/******************************************************************************
+ParseLeadingInt()
+
+Parse an integer from the start of the text, like sscanf(text, "%d", ...).
+Returns true and sets 'value' on success; leaves 'value' unchanged otherwise.
+******************************************************************************/
+bool ParseLeadingInt(const std::string & text, int & value) {
+   // Stream extraction skips leading whitespace and accepts a sign, like %d
+   std::istringstream stream(text);
+   int parsed = 0;
+
+   // Only overwrite the caller's value if a number was actually read
+   if (stream >> parsed) {
+      value = parsed;
+      return true;
+   }
+
+   return false;
+} /* end ParseLeadingInt() */
+
+/******************************************************************************
+LongestLineInFile()
+
+Return the length of the longest line in the file plus one (for the newline or
+end-of-file marker), with a minimum of 1. This matches the character counting
+the original fgetc() loops performed. Returns -1 if the file cannot be opened.
+******************************************************************************/
+int LongestLineInFile(const char * pName) {
+   // Open in text mode so line endings are translated as fopen(..., "r") did
+   std::ifstream inFile(pName);
+   if (!inFile.is_open()) {
+      return -1;
+   }
+
+   // An empty file still counts one character (the end-of-file marker)
+   std::size_t longest = 1;
+   std::string line;
+
+   // Each line counts its characters plus its newline (or end-of-file marker)
+   while (std::getline(inFile, line)) {
+      longest = (std::max)(longest, line.size() + 1);
+   }
+
+   return static_cast<int>(longest);
+} /* end LongestLineInFile() */
+
+/******************************************************************************
+ListOutputFiles()
+
+Build the list of files matching [prefix]N[suffix] for N = 0, 1, 2, ... ,
+stopping at the first number for which no file can be opened.
+******************************************************************************/
+std::vector<std::string> ListOutputFiles(std::string_view prefix, std::string_view suffix) {
+   std::vector<std::string> names;
+
+   // Keep counting up until a file in the sequence is missing
+   for (int i = 0;; i++) {
+      // Build the candidate file name, e.g. OstModel3.txt
+      std::string name = std::string(prefix) + std::to_string(i) + std::string(suffix);
+
+      // Stop at the first file that cannot be opened for reading
+      if (!std::ifstream(name).is_open()) {
+         break;
+      }
+
+      names.push_back(std::move(name));
+   }
+
+   return names;
+} /* end ListOutputFiles() */
+
+/******************************************************************************
+WriteCopiedLine()
+
+Write a line read with std::getline() to the output file, adding a newline
+only if the source line had one. A line without a newline is the final line of
+a file that does not end in a newline; std::getline() reports this through eof().
+******************************************************************************/
+void WriteCopiedLine(std::ofstream & outFile, const std::string & line, const std::ifstream & inFile) {
+   // Write the text of the line itself
+   outFile << line;
+
+   // Restore the newline that std::getline() removed, if there was one
+   if (!inFile.eof()) {
+      outFile << '\n';
+   }
+} /* end WriteCopiedLine() */
+
+/******************************************************************************
+RemoveFileQuietly()
+
+Delete a file if it exists, ignoring any error (like the C remove() call).
+******************************************************************************/
+void RemoveFileQuietly(const std::filesystem::path & name) {
+   // The error_code overload never throws; failures are deliberately ignored
+   std::error_code ignored;
+   std::filesystem::remove(name, ignored);
+} /* end RemoveFileQuietly() */
+
+/******************************************************************************
+OpenCommandPipe() / PipeCloser / PipePtr
+
+Run a command with its standard output connected to a pipe that can be read
+like a file. The C++ standard library has no equivalent, so the platform's own
+call is used: _popen on Windows and POSIX popen elsewhere. Only the function
+names differ; the behaviour is the same on every platform.
+******************************************************************************/
+struct PipeCloser {
+   // Close the pipe (and wait for the command to finish) when no longer needed
+   void operator()(FILE * pPipe) const {
+#ifdef _WIN32
+      _pclose(pPipe);
+#else
+      pclose(pPipe);
+#endif
+   }
+};
+using PipePtr = std::unique_ptr<FILE, PipeCloser>;
+
+PipePtr OpenCommandPipe(const char * cmd) {
+   // Windows needs "t" for text mode (\r\n becomes \n); POSIX pipes are already text
+#ifdef _WIN32
+   return PipePtr(_popen(cmd, "rt"));
+#else
+   return PipePtr(popen(cmd, "r"));
+#endif
+} /* end OpenCommandPipe() */
+
+/******************************************************************************
+CompDbl()
+
+Compares 2 doubles, according to format specified by qsort()
+******************************************************************************/
+int CompDbl(UnchangeableVoidPtr arg1, UnchangeableVoidPtr arg2) {
+   // Read the two values being compared
+   const double v1 = *static_cast<const double *>(arg1);
+   const double v2 = *static_cast<const double *>(arg2);
+
+   // Negative, positive or zero, as qsort() expects
+   if (v1 < v2) {
+      return -1;
+   }
+
+   if (v1 > v2) {
+      return 1;
+   }
+
+   return 0;
+} /* end CompDbl() */
+
+/******************************************************************************
+MyTime()
+
+Get the current time in seconds (since the epoch).
+******************************************************************************/
+unsigned int MyTime(void) {
+   // Same value as time(NULL); used to seed the random number generator
+   const auto now = std::chrono::system_clock::now();
+   return static_cast<unsigned int>(std::chrono::system_clock::to_time_t(now));
+} /* end MyTime() */
+
+/******************************************************************************
+MyTempName()
+
+Generates a temporary file name
+******************************************************************************/
+char * MyTempName(UnmoveableString pStr) {
+   // A counter keeps names unique within this process
+   static int count = 0;
+
+   // The processor id keeps names unique across processes
+   int id = 0;
+   MPI_Comm_rank(MPI_COMM_WORLD, &id);
+
+   // Write a name such as OstTemp_00_01.txt into the caller's buffer
+   std::snprintf(pStr, DEF_STR_SZ, "OstTemp_%02d_%02d.txt", id, count++);
+   return pStr;
+} /* end MyTempName() */
+
+/******************************************************************************
+ReadRandomSeed()
+
+Reads the seed for the random number generator from the input file.
+******************************************************************************/
+unsigned int ReadRandomSeed(void) {
+   // Find out which processor this is; each processor gets a different seed
+   int id = 0;
+   MPI_Comm_rank(MPI_COMM_WORLD, &id);
+
+   // The shared token routines need a FILE handle, so open with stdio
+   FilePtr pFile = OpenFile(GetInFileName(), "r");
+   if (!pFile) {
+      FileOpenFailure("ReadRandomSeed()", GetInFileName());
+      return gRandomSeed;
+   }
+
+   // Look for a RandomSeed line in the input file
+   if (CheckToken(pFile.get(), "RandomSeed", GetInFileName())) {
+      // The line looks like "RandomSeed  <value>"; the label is discarded
+      std::istringstream fields(GetCurDataLine());
+      std::string label;
+      int seed = 0;
+
+      // If the value is missing the current seed is left unchanged
+      if ((fields >> label) && (fields >> seed)) {
+         gRandomSeed = static_cast<unsigned int>(seed);
+      }
+   } else {
+      // No seed in the input file, so seed from the clock
+      gRandomSeed = MyTime();
+   }
+
+   // Offset the seed by the processor id
+   gRandomSeed += id;
+   return gRandomSeed;
+} /* end ReadRandomSeed() */
+
+/******************************************************************************
+SimpleWarmStart()
+
+Find the best result in a list of OstModel*.txt files and store in "best"
+vector. Returns the number of entries read from the nth file, where n is the
+processor id.
+******************************************************************************/
+int SimpleWarmStart(int np, double * best) {
+   // Find out which processor this is
+   int pid = 0;
+   MPI_Comm_rank(MPI_COMM_WORLD, &pid);
+
+   // Gather the names of all OstModel*.txt files
+   const std::vector<std::string> fileNames = ListOutputFiles("OstModel", ".txt");
+
+   double bestVal = HUGE_VAL; // best objective function value seen so far
+   std::string bestStr;       // parameter values that go with bestVal
+   int count = 0;             // run counter from the most recent data line
+   int retval = 0;            // run counter of the last line in this processor's file
+   std::string token;
+
+   for (std::size_t i = 0; i < fileNames.size(); i++) {
+      // Stop at the first file that cannot be opened
+      std::ifstream inFile(fileNames[i]);
+      if (!inFile.is_open()) {
+         break;
+      }
+
+      // Skip the header line
+      std::string line;
+      std::getline(inFile, line);
+
+      // Each data line holds: run counter, objective value, parameter values
+      while (std::getline(inFile, line)) {
+         int j = ExtractToken(line.c_str(), token);
+
+         // Don't process lines if the first entry is text
+         if (StartsWithDigit(line)) {
+            // Read the run counter
+            count = std::atoi(token.c_str());
+
+            // Read the objective function value
+            const std::size_t pos = AdvancePosition(0, j);
+            j = ExtractToken(line.c_str() + pos, token);
+            const double tval = std::atof(token.c_str());
+
+            // Keep the rest of the line (the parameter values) if this is the best so far
+            if (tval < bestVal) {
+               bestVal = tval;
+               bestStr = line.c_str() + AdvancePosition(pos, j);
+            }
+         }
+      }
+
+      // Remember the last run counter found in this processor's own file
+      if (static_cast<int>(i) == pid) {
+         retval = count;
+      }
+   }
+
+   if (!fileNames.empty()) {
+      // Parse the parameter values of the best solution into the output array
+      std::size_t pos = 0;
+      for (int i = 0; i < np; i++) {
+         const int j = ExtractToken(bestStr.c_str() + pos, token);
+         best[i] = std::atof(token.c_str());
+         pos = AdvancePosition(pos, j);
+      }
+
+      // Store the objective function value after the parameters
+      best[np] = bestVal;
+   }
+
+   return retval;
+} /* end SimpleWarmStart() */
+
+} // namespace
 
 /******************************************************************************
 GetOstExeOut()
@@ -93,97 +564,67 @@ GetOstExeOut()
 Retrieve the name of the output file where stdout and stderr of each model run
 will be redirected.
 ******************************************************************************/
-char * GetOstExeOut(void)
-{
-   FILE * pIn;
-   char * line;
-   char tmp1[DEF_STR_SZ];
-
-   // only read from input file once
-   if(gOstExeOutInitialized == true) return gOstExeOut;
+char * GetOstExeOut(void) {
+   // Only read from the input file once
+   if (gOstExeOutInitialized) {
+      return gOstExeOut;
+   }
 
    gOstExeOutInitialized = true;
-   strcpy(gOstExeOut, "OstExeOut.txt");  //set default
 
-   //search input file for user override of default
-   pIn = fopen(GetOstFileName(), "r");
-   if(pIn == NULL) return gOstExeOut;
+   // Set the default file name
+   CopyToBuffer(gOstExeOut, "OstExeOut.txt");
 
-   if(CheckToken(pIn, "ModelOutputRedirectionFile", GetOstFileName()) == true)
-   {  
-       line = GetCurDataLine(); 
-       MyTrim(line);       
-       if(strlen(line) < 27)
-       { 
-          LogError(ERR_IN_PARSE, "Bad ModelOutputRedirectionFile");
-          ExitProgram(1);
-       }       
-       strcpy(tmp1, &line[26]);
-       //strip whitespace
-       MyTrim(tmp1);
-       //strip quotes
-       if(tmp1[0] == '"'){ tmp1[0] = ' ';}
-       if(tmp1[strlen(tmp1)-1] == '"'){ tmp1[strlen(tmp1)-1] = ' ';}
-       MyTrim(tmp1);
-       strcpy(gOstExeOut, tmp1);
+   // Search the input file for a user override of the default
+   FilePtr pIn = OpenFile(GetOstFileName(), "r");
+   if (!pIn) {
+      return gOstExeOut;
    }
-   fclose(pIn);
+
+   if (CheckToken(pIn.get(), "ModelOutputRedirectionFile", GetOstFileName())) {
+      // CheckToken() leaves the matching line in the shared line buffer
+      char * line = GetCurDataLine();
+      MyTrim(line);
+      const std::string_view trimmedLine(line);
+
+      // The token is 26 characters long, so a valid line needs at least 27
+      if (trimmedLine.size() < 27) {
+         LogError(ERR_IN_PARSE, "Bad ModelOutputRedirectionFile");
+         ExitProgram(1);
+         return gOstExeOut;
+      }
+
+      // Take everything after the token and strip surrounding whitespace
+      std::string fileName = Trimmed(trimmedLine.substr(26));
+
+      // Strip enclosing double quotes by turning them into spaces...
+      if ((!fileName.empty()) && (fileName.front() == '"')) {
+         fileName.front() = ' ';
+      }
+      if ((!fileName.empty()) && (fileName.back() == '"')) {
+         fileName.back() = ' ';
+      }
+
+      // ...and then trimming those spaces away
+      CopyToBuffer(gOstExeOut, Trimmed(fileName));
+   }
+
    return gOstExeOut;
-}/* end GetOstExeOut() */
-
-/******************************************************************************
-GetNumOutputFiles()
-
-Count the number of files that match the pattern [prefix]*[suffix], where *
-is an integer. For example OstModel*.txt --- prefix=OstModel suffix=.txt
-******************************************************************************/
-int GetNumOutputFiles(char * prefix, char * suffix)
-{   
-   FILE * pFile;
-   char filename[DEF_STR_SZ];
-   int i = 0;
-
-   while(1)
-   {
-      sprintf(filename, "%s%d%s", prefix, i, suffix);
-      pFile = fopen(filename, "r");
-      if(pFile == NULL) return i;
-      fclose(pFile);
-      i++;
-   }
-   return i;
-}/* end GetNumOutputFiles() */
-
-/******************************************************************************
-GetOutputFiles()
-
-Populate a list of output files.
-******************************************************************************/
-void GetOutputFiles(int num, char ** pList, char * prefix, char * suffix)
-{
-   int i;
-
-   for(i = 0; i < num; i++)
-   {
-      pList[i] = new char[DEF_STR_SZ];
-      sprintf(pList[i], "%s%d%s", prefix, i, suffix);      
-   }
-}/* end GetOutputFiles() */
+} /* end GetOstExeOut() */
 
 /******************************************************************************
 GetBestObjFunc()
 
 Find the best result in a list of OstModel*.txt files.
 ******************************************************************************/
-double GetBestObjFunc(int np)
-{
-   double fbest;
-   double * pbest = new double[np+1];
-   SimpleWarmStart(np, pbest);
-   fbest = pbest[np];
-   delete [] pbest;
-   return fbest;
-}/* end GetBestObjFunc() */
+double GetBestObjFunc(int np) {
+   // Space for np parameter values followed by the objective function value
+   std::vector<double> best(static_cast<std::size_t>(np) + 1, 0.00);
+   SimpleWarmStart(np, best.data());
+
+   // The best objective function value is stored after the parameters
+   return best[np];
+} /* end GetBestObjFunc() */
 
 /******************************************************************************
 IsNonDominated()
@@ -191,374 +632,140 @@ IsNonDominated()
 Determine whether the given multi-objective solution is non-dominated
 relative to the results stored in a list of OstModel*.txt files.
 ******************************************************************************/
-bool IsNonDominated(double * pF, int nObj)
-{
-   UnmoveableString curdir = GetExeDirName();
-   int nDominated;
-   int i, j, nfiles;
-   int max_line_size, max_line_size_i;
-   char ** fnames;
-   FILE * pFile;
-   char * line;
-   char tstr[DEF_STR_SZ];
-   char prefix[DEF_STR_SZ];
-   char * postfix = (char *)".txt";
-   char * pStr;
-   double fval;
+bool IsNonDominated(double * pF, int nObj) {
+   // Model output files live in the parent directory when running in a subdirectory
+   const std::string_view curdir(GetExeDirName());
+   std::string prefix = "OstModel";
+
+   // Any directory other than the current one means "look one level up"
+   if ((curdir != "") && (curdir != ".") && (curdir != "./") && (curdir != ".\\")) {
+      // The / operator inserts the platform's separator ("..\OstModel" on Windows)
+      prefix = (std::filesystem::path("..") / "OstModel").string();
+   }
+
+   // Gather the names of all OstModel*.txt files
+   const std::vector<std::string> fileNames = ListOutputFiles(prefix, ".txt");
+
    bool bDominated = false;
-
-   if ((strcmp(curdir, "") == 0) || (strcmp(curdir, ".") == 0) || (strcmp(curdir, "./") == 0) || (strcmp(curdir, ".\\") == 0))
-   {
-      sprintf(prefix, "OstModel");
-   }
-   else
-   {
-#ifdef _WIN32
-      sprintf(prefix, "..\\OstModel");
-#else
-      sprintf(prefix, "../OstModel");
-#endif
-   }
-
-   nfiles = GetNumOutputFiles(prefix, postfix);
-   if(nfiles > 0)
-   {
-      fnames = new char *[nfiles];
-   }
-   else
-   {
-      fnames = NULL;
-   }
-   GetOutputFiles(nfiles, fnames, prefix, postfix);
-
-   // determine size for line buffer
-   max_line_size = max_line_size_i = 0;
-   for (i = 0; i < nfiles; i++)
-   {
-      max_line_size_i = GetMaxLineSizeInFile(fnames[i]);
-      if(max_line_size_i > max_line_size)
-      {
-         max_line_size = max_line_size_i;
-      }/* end if() */
-   }/* end for() */
-   line = new char[max_line_size+1];
-   line[0] = NULLSTR;
-
-   for(i = 0; i < nfiles; i++)
-   {
-      pFile = fopen(fnames[i], "r");
-      if(pFile == NULL) break;
-      fgets(line, max_line_size, pFile); //skip header
-      while(!feof(pFile))
-      {
-         fgets(line, max_line_size, pFile);
-         pStr = &(line[0]);
-         j = ExtractString(pStr, tstr);
-         nDominated = 0;
-         //don't process lines if first entry is text
-         if((*pStr >= '0') && (*pStr <= '9'))
-         {
-            for(int iObj = 0; iObj < nObj; iObj++)
-            {
-               pStr += j;
-               j = ExtractString(pStr, tstr);
-               fval = atof(tstr);
- 
-               //does the previous obj. dominate?
-               if(fval < pF[iObj])
-               {
-                  nDominated++;
-               }/* end if() */
-            }/* end for() */
-         }/* end if() */
-         //is solution dominated across all objectives?
-         if(nDominated == nObj)
-         {
-            bDominated = true;
-            break;
-         }/* end if() */
-      }/* end while() */
-      fclose(pFile);
-
-      if(bDominated == true)
-      {
+   std::string token;
+   for (const std::string & fileName : fileNames) {
+      // Stop at the first file that cannot be opened
+      std::ifstream inFile(fileName);
+      if (!inFile.is_open()) {
          break;
       }
-   }/* end for() */
-   
-   // free up memory
-   for(i = 0; i < nfiles; i++)
-   {
-      delete [] fnames[i];
-   }   
-   delete [] fnames;  
-   delete [] line;
 
-   return (!bDominated);
-}/* end IsNonDominated() */
+      // Skip the header line
+      std::string line;
+      std::getline(inFile, line);
 
-/******************************************************************************
-SimpleWarmStart()
+      // Examine each data line in turn
+      while (std::getline(inFile, line)) {
+         std::size_t pos = 0;
+         int j = ExtractToken(line.c_str(), token);
+         int nDominated = 0;
 
-Find the best result in a list of OstModel*.txt files and store in "best" 
-vector. Returns the number of entries read from the nth file, where n is the
-processor id.
-******************************************************************************/
-int SimpleWarmStart(int np, double * best)
-{
-   int i, j, nfiles, count;
-   char ** fnames;
-   FILE * pFile;
-   char * line;
-   char * tstr;
-   double tval;
-   char * best_str;
-   char * prefix  = (char *)"OstModel";
-   char * postfix = (char *)".txt";
-   double best_val;
-   char * pStr;
-   int pid;
-   int retval = 0;
-   int max_line_size, max_line_size_i;
+         // Don't process lines if the first entry is text
+         if (StartsWithDigit(line)) {
+            for (int iObj = 0; iObj < nObj; iObj++) {
+               // Move to and read the next objective value on the line
+               pos = AdvancePosition(pos, j);
+               j = ExtractToken(line.c_str() + pos, token);
+               const double fval = std::atof(token.c_str());
 
-   MPI_Comm_rank(MPI_COMM_WORLD, &pid);
+               // Does the previous solution dominate on this objective?
+               if (fval < pF[iObj]) {
+                  nDominated++;
+               }
+            }
+         }
 
-   line = tstr = best_str = NULL;
+         // Is the solution dominated across all objectives?
+         if (nDominated == nObj) {
+            bDominated = true;
+            break;
+         }
+      }
 
-   nfiles = GetNumOutputFiles(prefix, postfix);
-   if(nfiles > 0)
-   {
-      fnames = new char *[nfiles];
-   }
-   else
-   {
-      fnames = NULL;
-   }
-   GetOutputFiles(nfiles, fnames, prefix, postfix);
-
-   /* determine sizing for lines */
-   max_line_size = 0;
-   for (i = 0; i < nfiles; i++)
-   {
-      max_line_size_i = GetMaxLineSizeInFile(fnames[i]);
-      if(max_line_size_i > max_line_size)
-      {
-         max_line_size = max_line_size_i;
+      // No need to read further files once domination is found
+      if (bDominated) {
+         break;
       }
    }
-   /* allocate space for lines */
-   line = new char[max_line_size+1];
-   line[0] = NULLSTR;
-   tstr = new char[max_line_size+1];
-   tstr[0] = NULLSTR;
-   best_str = new char[max_line_size+1];
-   best_str[0] = NULLSTR;
 
-   best_val = HUGE_VAL;
-   for(i = 0; i < nfiles; i++)
-   {
-      pFile = fopen(fnames[i], "r");
-      if(pFile == NULL) break;
-      fgets(line, max_line_size, pFile); //skip header
-      while(!feof(pFile))
-      {
-         fgets(line, max_line_size, pFile);
-         pStr = &(line[0]);
-         j = ExtractString(pStr, tstr);
-         //don't process lines if first entry is text
-         if((*pStr >= '0') && (*pStr <= '9'))
-         {
-            count = atoi(tstr);
-            pStr += j;
-            j = ExtractString(pStr, tstr);
-            tval = atof(tstr);
-            strcpy(tstr, &(pStr[j]));
-
-            if(tval < best_val)
-            {
-               best_val = tval;
-               strcpy(best_str, tstr);
-            }/* end if() */
-         }/* end if() */
-      }/* end while() */
-      fclose(pFile);
-
-      if(i == pid)
-      {
-         retval = count;
-      }/* end if() */
-   }/* end for() */
-
-   if(nfiles > 0)
-   {
-      pStr = best_str;
-      for(i = 0; i < np; i++)
-      {
-         j = ExtractString(pStr, tstr);
-         best[i] = atof(tstr);
-         pStr = &(pStr[j]);
-      }/* end for() */
-      best[i] = best_val;
-   }
-   
-   // free up memory
-   for(i = 0; i < nfiles; i++)
-   {
-      delete [] fnames[i];
-   }
-   delete [] fnames;  
-   delete [] line;
-   delete [] tstr;
-   delete [] best_str;
-
-   return (retval);
-}/* end SimpleWarmStart() */
+   return !bDominated;
+} /* end IsNonDominated() */
 
 /******************************************************************************
 AlgIsMultiObjective()
 ******************************************************************************/
-bool AlgIsMultiObjective(void)
-{
-   static int firstTime = 0;
-   if(firstTime > 0) return gAlgIsMO;
-   firstTime++;
-   switch(gProgChoice)
-   {
-      case (SMOOTH_PROGRAM) :
-      {
-         gAlgIsMO = true;
-         break; 
-      }
-      case (PADDS_PROGRAM) :
-      {
-         gAlgIsMO = true;
-         break; 
-      }
-      case (PARA_PADDS_PROGRAM) :
-      {
-         gAlgIsMO = true;
-         break; 
-      }
-      default :
-      {
-         gAlgIsMO = false;
-         break; 
-      }
+bool AlgIsMultiObjective(void) {
+   // Only work this out once; the program type does not change afterwards
+   static bool checked = false;
+   if (checked) {
+      return gAlgIsMO;
    }
+
+   checked = true;
+
+   // SMOOTH, PADDS and ParaPADDS are the multi-objective algorithms
+   gAlgIsMO = (gProgChoice == SMOOTH_PROGRAM) ||
+              (gProgChoice == PADDS_PROGRAM) ||
+              (gProgChoice == PARA_PADDS_PROGRAM);
    return gAlgIsMO;
-}/* end AlgIsMultiObjective() */
-
-/******************************************************************************
-SynchReceives()
-******************************************************************************/
-bool SynchReceives(void)
-{
-   char * line;
-   int max_line_size;
-   char * pStr;
-
-   static int firstCheck = 0;
-   if(firstCheck > 0) return gSynchReceives;
-   firstCheck++;
-
-   // size the line buffer
-   max_line_size = GetMaxLineSizeInFile(GetOstFileName());
-   line = new char[max_line_size+1];
-   line[0] = NULLSTR;
-
-   FILE * pFile = fopen(GetOstFileName(), "r");
-   gSynchReceives = false;
-   while(!feof(pFile))
-   {
-      fgets(line, max_line_size, pFile);
-      if(strncmp(line, "SynchReceives", 13) == 0)
-      {
-         pStr = &line[13];
-         MyStrLwr(pStr);
-         MyTrim(pStr);
-         if(strcmp(pStr, "yes") == 0)
-         {
-            gSynchReceives = true;
-         }/* end if() */
-         fclose(pFile);
-         delete [] line;
-         return gSynchReceives;
-      }/* end if() */
-   }/* end while() */
-   fclose(pFile);
-   delete [] line;
-   return gSynchReceives;
-}/* end SynchReceives() */
+} /* end AlgIsMultiObjective() */
 
 /******************************************************************************
 SetOstExePath()
 
-Sets the type of the program.
+Sets the path to the Ostrich executable.
 ******************************************************************************/
-void SetOstExePath(char * pPath)
-{
-   strcpy(gOstExePath, pPath);
-}/* end SetOstExePath() */
+void SetOstExePath(IroncladString pPath) {
+   // Copy the path into the fixed-size global buffer
+   CopyToBuffer(gOstExePath, pPath);
+} /* end SetOstExePath() */
 
 /******************************************************************************
 GetOstExePath()
 
-Sets the type of the program.
+Returns the path to the Ostrich executable.
 ******************************************************************************/
-char * GetOstExePath(void)
-{
+char * GetOstExePath(void) {
    return gOstExePath;
-}/* end GetOstExePath() */
+} /* end GetOstExePath() */
 
 /******************************************************************************
 SetProgramType()
 
 Sets the type of the program.
 ******************************************************************************/
-void SetProgramType(ProgramType progVal)
-{
+void SetProgramType(ProgramType progVal) {
    gProgChoice = progVal;
-}/* end SetProgramType() */
+} /* end SetProgramType() */
 
 /******************************************************************************
 GetProgramType()
 
 Returns the program type.
 ******************************************************************************/
-ProgramType GetProgramType(void)
-{
+ProgramType GetProgramType(void) {
    return gProgChoice;
-}/* end GetProgramType() */
+} /* end GetProgramType() */
 
 /******************************************************************************
 GetRandomSeed()
 
 Returns the seed for the random number generator.
 ******************************************************************************/
-unsigned int GetRandomSeed(void)
-{
-   if(gSeedInitialized == false)
-   {
+unsigned int GetRandomSeed(void) {
+   // Read the seed from the input file the first time it is needed
+   if (!gSeedInitialized) {
       gRandomSeed = ReadRandomSeed();
       gSeedInitialized = true;
    }
+
    return gRandomSeed;
-}/* end GetRandomSeed() */
-
-/******************************************************************************
-ResetRandomSeed()
-
-Resets the seed for the random number generator. Use this function when the 
-algorithm performs multiple runs of an underlying algorithm. For example, the
-DDSAU algorithm.
-******************************************************************************/
-void ResetRandomSeed(unsigned int seed)
-{   
-   gRandomSeed = seed;
-	srand(seed);
-   gSeedInitialized = true;   
-   gRandomIndex = seed;
-}/* end ResetRandomSeed() */
+} /* end GetRandomSeed() */
 
 /******************************************************************************
 RestoreRandomSeed()
@@ -566,265 +773,150 @@ RestoreRandomSeed()
 Restores the seed for the random number generator by reading an existing
 OstOutput0.txt file.
 ******************************************************************************/
-void RestoreRandomSeed(void)
-{
-   char * line;
-   int max_line_size;
-   const char * tok = "Seed for Random Nums.  :";
-   char * pTmp;
-   FILE * pIn;
-
-   // size the line buffer
-   max_line_size = GetMaxLineSizeInFile((char *)"OstOutput0.txt");
-   line = new char[max_line_size];
-
-   pIn = fopen("OstOutput0.txt", "r");
-   if(pIn == NULL)
-   {
-      delete [] line;
+void RestoreRandomSeed(void) {
+   // Nothing to restore if there is no previous output file
+   std::ifstream inFile("OstOutput0.txt");
+   if (!inFile.is_open()) {
       return;
    }
-   while(!feof(pIn))
-   {
-      fgets(line, max_line_size, pIn);
-      
-      if(strncmp(line, tok, strlen(tok)) == 0)
-      {
-         pTmp = &line[strlen(tok)];
-         MyTrim(pTmp);
-         gRandomSeed = atoi(pTmp);
+
+   // The seed is written on a line beginning with this label
+   const std::string_view label = "Seed for Random Nums.  :";
+   std::string line;
+   while (std::getline(inFile, line)) {
+      if (StartsWith(line, label)) {
+         // Convert the text after the label into the seed value
+         gRandomSeed = std::atoi(Trimmed(std::string_view(line).substr(label.size())).c_str());
          gSeedInitialized = true;
-         fclose(pIn);
-         delete [] line;
          return;
-      }/* end if() */
-   }/* end while() */
-   delete[] line;
-   fclose(pIn);   
-}/* end RestoreRandomSeed() */
-
-/******************************************************************************
-ReadRandomSeed()
-
-Reads the seed for the random number generator from the input file.
-******************************************************************************/
-unsigned int ReadRandomSeed(void)
-{
-   int id;
-   FILE * pFile;
-   char tmpStr[DEF_STR_SZ];
-   char * line;
-
-   MPI_Comm_rank(MPI_COMM_WORLD, &id);
-
-   pFile = fopen(GetInFileName(), "r");
-   if(pFile == NULL) 
-   {
-      FileOpenFailure("ReadRandomSeed()", GetInFileName());
-   }/* end if() */
-
-   if(CheckToken(pFile, "RandomSeed", GetInFileName()) == true)
-   {
-      line = GetCurDataLine();
-      sscanf(line, "%s %d", tmpStr, &gRandomSeed);
-   }/* end if() */
-   else
-   {
-      gRandomSeed = MyTime();
-   }/* end else() */
-
-   gRandomSeed += id;
-
-   fclose(pFile);
-   return gRandomSeed;
-}/* end ReadRandomSeed() */
-
-/******************************************************************************
-ConvertToASCII()
-
-Converts the designated files in the input file to their ASCII counterparts.
-******************************************************************************/
-void ConvertToASCII(void)
-{
-   int j;
-   char tmpFileType[DEF_STR_SZ];
-   char tmpFileName[DEF_STR_SZ];
-   char * lineStr;
-   FILE * pFile;
-
-   IroncladString pFileName = GetOstFileName();
-   pFile = fopen(pFileName, "r");
-
-   if(pFile == NULL) 
-   {
-      FileOpenFailure("ConvertToASCII()", pFileName);
-   }/* end if() */
-
-   //make sure correct tokens are present
-   FindToken(pFile, "BeginTypeConversion", pFileName);
-   FindToken(pFile, "EndTypeConversion", pFileName);
-   rewind(pFile);
-
-   FindToken(pFile, "BeginTypeConversion", pFileName);
-   lineStr = GetNxtDataLine(pFile, pFileName);
-
-   while(strstr(lineStr, "EndTypeConversion") == NULL)
-   {      
-      j = ExtractString(lineStr, tmpFileType);
-	  lineStr += j;
-      j = ExtractString(lineStr, tmpFileName);
-      lineStr += j;
-	   //deletes converted file, if it exists
-      #ifdef _WIN32
-        string s_fileName(tmpFileName);
-        s_fileName = s_fileName.substr(0, s_fileName.find_last_of('.'));
-        s_fileName += ".txt";
-        remove(s_fileName.c_str());
-      #endif
-
-      lineStr = GetNxtDataLine(pFile, pFileName);
-   }/* end while() */
-
-   rewind(pFile);
-   FindToken(pFile, "BeginTypeConversion", pFileName);
-   lineStr = GetNxtDataLine(pFile, pFileName);
-
-   while(strstr(lineStr, "EndTypeConversion") == NULL)
-   {      
-      j = ExtractString(lineStr, tmpFileType);
-	  lineStr += j;
-	  //determine conversion type
-	  if (strncmp(tmpFileType, "Access", 6) == 0)
-	  {
-	     AccessConverter * pConverter = new AccessConverter();
-		  pConverter->Initialize(lineStr);
-		  pConverter->Convert();
-        delete pConverter;
-	  }
-
-      lineStr = GetNxtDataLine(pFile, pFileName);
-   }/* end while() */
-   fclose(pFile);
-}/* end ConvertToASCII */
+      }
+   }
+} /* end RestoreRandomSeed() */
 
 /******************************************************************************
 ReadProgramType()
 
 Reads the program type from the input file.
 ******************************************************************************/
-ProgramType ReadProgramType(void)
-{
-   char * line;
-   FILE * pFile;
-   char tmpType[DEF_STR_SZ];
-   char tmpStr[DEF_STR_SZ];
+ProgramType ReadProgramType(void) {
+   /*
+   Table of recognized program names, checked in order (the order matters,
+   e.g. "ddsau" must be tested before "dds"). 'length' is the number of leading
+   characters compared, exactly as in the original strncmp() calls. A length
+   of 0 means the name may appear anywhere in the value (original strstr()).
+   */
+   struct ProgramName {
+      std::string_view name; // lower-case program name from the input file
+      std::size_t length;    // number of leading characters compared (0 = anywhere)
+      ProgramType type;      // program selected when the name matches
+   };
+   static const ProgramName programNames[] = {
+      // Evolutionary and sampling algorithms
+      {"geneticalgorithm", 16, GA_PROGRAM},
+      {"binarygeneticalgorithm", 22, BGA_PROGRAM},
+      {"shuffledcomplexevolution", 24, SCEUA_PROGRAM},
+      {"bisectionalgorithm", 18, BIS_PROGRAM},
+      {"samplingalgorithm", 17, SMP_PROGRAM},
 
-   pFile = fopen(GetInFileName(), "r");
-   if(pFile == NULL) 
-   {
+      // Particle swarm variants ("particleswarm" may appear anywhere in the value)
+      {"particleswarm", 0, PSO_PROGRAM},
+      {"appso", 5, APPSO_PROGRAM},
+      {"pso-gml", 7, PSO_LEV_PROGRAM},
+
+      // Simulated annealing variants
+      {"simulatedannealing", 18, SA_PROGRAM},
+      {"discretesimulatedannealing", 26, CSA_PROGRAM},
+      {"vanderbiltsimulatedannealing", 28, VSA_PROGRAM},
+
+      // Gradient-based and regression algorithms
+      {"levenberg-marquardt", 19, LEV_PROGRAM},
+      {"gml-ms", 6, GMLMS_PROGRAM},
+      {"powell", 6, POWL_PROGRAM},
+      {"steepest-descent", 16, STEEP_PROGRAM},
+      {"fletcher-reeves", 15, FLRV_PROGRAM},
+
+      // Model diagnostics and single evaluations
+      {"regressionstatistics", 20, STATS_PROGRAM},
+      {"jacobian", 8, JACOBIAN_PROGRAM},
+      {"hessian", 7, HESSIAN_PROGRAM},
+      {"gradient", 8, GRADIENT_PROGRAM},
+      {"modelevaluation", 15, EVAL_PROGRAM},
+
+      // Grid search and the DDS family ("ddsau" must come before "dds")
+      {"gridalgorithm", 13, GRID_PROGRAM},
+      {"ddsau", 5, DDSAU_PROGRAM},
+      {"dds", 3, DDS_PROGRAM},
+      {"paralleldds", 11, PDDS_PROGRAM},
+      {"discretedds", 11, DDDS_PROGRAM},
+
+      // Uncertainty analysis and samplers
+      {"glue", 4, GLUE_PROGRAM},
+      {"rejectionsampler", 16, RJSMP_PROGRAM},
+      {"metropolissampler", 16, METRO_PROGRAM}, // original compared only 16 characters
+
+      // Multi-objective algorithms and BEERS
+      {"smooth", 6, SMOOTH_PROGRAM},
+      {"padds", 5, PADDS_PROGRAM},
+      {"parapadds", 9, PARA_PADDS_PROGRAM},
+      {"beers", 5, BEERS_PROGRAM},
+   };
+
+   // The shared token routines need a FILE handle, so open with stdio
+   FilePtr pFile = OpenFile(GetInFileName(), "r");
+   if (!pFile) {
       FileOpenFailure("ReadProgramType()", GetInFileName());
-   }/* end if() */
+      return gProgChoice;
+   }
 
-   if(CheckToken(pFile, "ProgramType", GetInFileName()) == true)
-   {
-      line = GetCurDataLine();
-      sscanf(line, "%s %s", tmpStr, tmpType);
-      MyStrLwr(tmpType);
-      MyTrim(tmpType);
-      if(strncmp(tmpType, "geneticalgorithm", 16) == 0)
-      { gProgChoice = GA_PROGRAM;}
-      else if(strncmp(tmpType, "binarygeneticalgorithm", 22) == 0)      
-      { gProgChoice = BGA_PROGRAM;}
-      else if(strncmp(tmpType, "shuffledcomplexevolution", 24) == 0)      
-      { gProgChoice = SCEUA_PROGRAM;}
-      else if(strncmp(tmpType, "bisectionalgorithm", 18) == 0)      
-      { gProgChoice = BIS_PROGRAM;}
-      else if(strncmp(tmpType, "samplingalgorithm", 17) == 0)      
-      { gProgChoice = SMP_PROGRAM;}
-      else if(strstr(tmpType, "particleswarm") != NULL) 
-      { gProgChoice = PSO_PROGRAM;}
-      else if(strncmp(tmpType, "appso", 5) == 0) 
-      { gProgChoice = APPSO_PROGRAM;}
-      else if(strncmp(tmpType, "pso-gml",7) == 0) 
-      { gProgChoice = PSO_LEV_PROGRAM;}
-      else if(strncmp(tmpType, "simulatedannealing", 18) == 0) 
-      { gProgChoice = SA_PROGRAM;}
-      else if(strncmp(tmpType, "discretesimulatedannealing", 26) == 0) 
-      { gProgChoice = CSA_PROGRAM;}
-      else if(strncmp(tmpType, "vanderbiltsimulatedannealing", 28) == 0) 
-      { gProgChoice = VSA_PROGRAM;}
-      else if(strncmp(tmpType, "levenberg-marquardt", 19) == 0) 
-      { gProgChoice = LEV_PROGRAM;}
-      else if(strncmp(tmpType, "gml-ms", 6) == 0) 
-      { gProgChoice = GMLMS_PROGRAM;}
-      else if(strncmp(tmpType, "powell", 6) == 0) 
-      { gProgChoice = POWL_PROGRAM;}
-      else if(strncmp(tmpType, "steepest-descent", 16) == 0) 
-      { gProgChoice = STEEP_PROGRAM;}
-      else if(strncmp(tmpType, "fletcher-reeves", 15) == 0) 
-      { gProgChoice = FLRV_PROGRAM;}
-      else if(strncmp(tmpType, "regressionstatistics", 20) == 0) 
-      { gProgChoice = STATS_PROGRAM;}
-      else if(strncmp(tmpType, "jacobian", 8) == 0) 
-      {  gProgChoice = JACOBIAN_PROGRAM;}
-      else if(strncmp(tmpType, "hessian", 7) == 0) 
-      {  gProgChoice = HESSIAN_PROGRAM;}
-      else if(strncmp(tmpType, "gradient", 8) == 0) 
-      {  gProgChoice = GRADIENT_PROGRAM;}
-      else if(strncmp(tmpType, "modelevaluation", 15) == 0)      
-      { gProgChoice = EVAL_PROGRAM;}
-      else if(strncmp(tmpType, "gridalgorithm", 13) == 0) 
-      { gProgChoice = GRID_PROGRAM;}
-      else if(strncmp(tmpType, "ddsau", 5) == 0) 
-      { gProgChoice = DDSAU_PROGRAM;}
-      else if(strncmp(tmpType, "dds", 3) == 0) 
-      { gProgChoice = DDS_PROGRAM;}
-      else if(strncmp(tmpType, "paralleldds", 11) == 0) 
-      { gProgChoice = PDDS_PROGRAM;}
-      else if(strncmp(tmpType, "discretedds", 11) == 0) 
-      { gProgChoice = DDDS_PROGRAM;}
-      else if(strncmp(tmpType, "glue", 4) == 0) 
-      { gProgChoice = GLUE_PROGRAM;}
-      else if(strncmp(tmpType, "rejectionsampler", 16) == 0) 
-      { gProgChoice = RJSMP_PROGRAM;}
-      else if(strncmp(tmpType, "metropolissampler", 16) == 0) 
-      { gProgChoice = METRO_PROGRAM;}
-      else if(strncmp(tmpType, "smooth", 6) == 0) 
-      { gProgChoice = SMOOTH_PROGRAM;}
-      else if(strncmp(tmpType, "padds", 5) == 0) 
-      { gProgChoice = PADDS_PROGRAM;}
-      else if(strncmp(tmpType, "parapadds", 9) == 0) 
-      { gProgChoice = PARA_PADDS_PROGRAM;}
-      else if(strncmp(tmpType, "beers", 5) == 0) 
-      { gProgChoice = BEERS_PROGRAM;}
-      else 
-      { 
-         LogError(ERR_FILE_IO, 
-                  "Unknown program type, defaulting to Levenberg-Marquardt");
+   if (CheckToken(pFile.get(), "ProgramType", GetInFileName())) {
+      // The line looks like "ProgramType  <name>"; read the second field
+      std::istringstream fields(GetCurDataLine());
+      std::string label;
+      std::string value;
+      fields >> label >> value;
+
+      // Names are matched case-insensitively
+      value = Trimmed(ToLower(value));
+
+      // Find the first table entry that matches the value
+      bool found = false;
+      for (const ProgramName & entry : programNames) {
+         // Match anywhere (length 0) or on the leading 'length' characters
+         const bool matches = (entry.length == 0)
+                                 ? Contains(value, entry.name)
+                                 : StartsWith(value, entry.name.substr(0, entry.length));
+
+         // Use the first match and stop searching
+         if (matches) {
+            gProgChoice = entry.type;
+            found = true;
+            break;
+         }
+      }
+
+      // Fall back to Levenberg-Marquardt for unrecognized names
+      if (!found) {
+         LogError(ERR_FILE_IO, "Unknown program type, defaulting to Levenberg-Marquardt");
          gProgChoice = LEV_PROGRAM;
       }
-   }/* end if() */
-   else
-   {
-      LogError(ERR_FILE_IO, 
-               "No program type, defaulting to Levenberg-Marquardt");
+   } else {
+      // No ProgramType line at all, so use the default
+      LogError(ERR_FILE_IO, "No program type, defaulting to Levenberg-Marquardt");
       gProgChoice = LEV_PROGRAM;
-   }/* end else() */
+   }
 
-   fclose(pFile);
    return gProgChoice;
-}/* end ReadProgramType() */
+} /* end ReadProgramType() */
 
 /******************************************************************************
 GetOstFileName()
 
-Retrieves a pointer to a global string that is the name of the Ostrich input 
+Retrieves a pointer to a global string that is the name of the Ostrich input
 file (usually OstIn.txt).
 ******************************************************************************/
-UnmoveableString GetOstFileName(void)
-{
+UnmoveableString GetOstFileName(void) {
    return gOstFileName;
-}/* end GetOstFileName() */
+} /* end GetOstFileName() */
 
 /******************************************************************************
 GetExeDirName()
@@ -832,254 +924,182 @@ GetExeDirName()
 Retrieves a pointer to a global string that is the name of the directory from
 which the model is to be executed.
 ******************************************************************************/
-UnmoveableString GetExeDirName(void)
-{
+UnmoveableString GetExeDirName(void) {
    return gExeDirName;
-}/* end GetExeDirName() */
-
-/******************************************************************************
-CompDbl()
-
-Compares 2 doubles, according to format specified by qsort()
-******************************************************************************/
-int CompDbl(UnchangeableVoidPtr arg1, UnchangeableVoidPtr arg2)
-{
-   double v1;
-   double v2;
-
-   v1 = *(double *)arg1;
-   v2 = *(double *)arg2;
-
-   if(v1 < v2) return -1;
-   if(v1 > v2) return 1;
-   return 0;
-}/* end CompDbl() */
+} /* end GetExeDirName() */
 
 /******************************************************************************
 MyStrLwr()
 
-Converts a string tolower case
+Converts a string to lower case
 ******************************************************************************/
-void MyStrLwr(UnmoveableString pLine)
-{
-   int i, size;
-
-   size = (int)strlen(pLine);
-
-   for(i = 0; i < size; i++){ pLine[i] = (char)(tolower((int)(pLine[i])));}
-}/* end MyStrLwr() */
+void MyStrLwr(UnmoveableString pLine) {
+   // Convert each character in place, going through unsigned char for safety
+   const std::size_t length = std::strlen(pLine);
+   std::transform(pLine, pLine + length, pLine,
+                  [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+} /* end MyStrLwr() */
 
 /******************************************************************************
 MyStrRev()
 
 Reverses a string.
 ******************************************************************************/
-void MyStrRev(UnmoveableString pLine)
-{
-   int i, j, len;
-   char tmp[DEF_STR_SZ];
-
-   len = (int)strlen(pLine);
-   if(len > DEF_STR_SZ) len = DEF_STR_SZ;
-
-   for(i = 0; i < len; i++)
-   {
-      j = len - 1 - i;
-      tmp[i] = pLine[j];
-   }/* end for() */  
-   tmp[i] = NULLSTR;
-   strcpy(pLine, tmp); 
-}/* end MyStrRev() */
+void MyStrRev(UnmoveableString pLine) {
+   // Reverse the characters in place (the null terminator stays put)
+   std::reverse(pLine, pLine + std::strlen(pLine));
+} /* end MyStrRev() */
 
 /******************************************************************************
 MyTrim()
 
 Removes leading and trailing whitespace from a string.
 ******************************************************************************/
-void MyTrim(UnmoveableString pLine)
-{
-   int i, len;
+void MyTrim(UnmoveableString pLine) {
+   // Find the first non-whitespace character; none means the result is empty
+   const std::string_view text(pLine);
+   const std::size_t first = text.find_first_not_of(kWhitespace);
+   if (first == std::string_view::npos) {
+      pLine[0] = NULLSTR;
+      return;
+   }
 
-   len = (int)strlen(pLine);
-
-   if(len <= 0){ return;}
-
-   for(i = (len-1); i >= 0; i--)
-   {
-      if(IsWhitespace(pLine[i]) == true){ pLine[i] = NULLSTR;}
-      else{ break;}
-   }/* end for() */
-
-   if(IsWhitespace(pLine[0]) == true)
-   {
-      MyStrRev(pLine);
-      MyTrim(pLine);
-      MyStrRev(pLine);
-   }/* end if() */    
-}/* end MyTrim() */
+   // Shift the text between the first and last non-whitespace characters to the
+   // start of the buffer, then terminate it (memmove allows overlapping copies)
+   const std::size_t length = text.find_last_not_of(kWhitespace) - first + 1;
+   std::memmove(pLine, pLine + first, length);
+   pLine[length] = NULLSTR;
+} /* end MyTrim() */
 
 /******************************************************************************
 MyStrRep()
 
-Replaces all occurences of find with replace in the provided string. If 
-replacement string is larger than the find string, it is up to the user to have 
+Replaces all occurences of find with replace in the provided string. If
+replacement string is larger than the find string, it is up to the user to have
 allocated enough space in pStr.
 
 Returns the number of replacements made.
 ******************************************************************************/
-int MyStrRep(UnmoveableString pStr, IroncladString pFind, IroncladString pRep)
-{
-   int findLen, repLen, diff, count, end, start, i;
-   char * tmp, * pSubStr;
+int MyStrRep(UnmoveableString pStr, IroncladString pFind, IroncladString pRep) {
+   const std::string_view find(pFind);
+   const std::string_view rep(pRep);
 
-   findLen = (int)strlen(pFind);
-   repLen  = (int)strlen(pRep);
-   diff = abs(findLen - repLen);
-
-   /*---------------------------------------------------------------
-   Actions taken depend on whether the replacement string is longer,
-   shorter, or equal to the length of the find string.
-   ---------------------------------------------------------------*/
-   count = 0;
-   //equal size, can make a one-for-one char replacement
-   if(findLen == repLen)
-   {
-      while((tmp = strstr(pStr, pFind)) != NULL)
-      {
-         for(i = 0; i < findLen; i++)
-         {
-            *tmp = pRep[i];
-            tmp++;
-         }/* end for() */
-         count++;
-      }/* end while() */
-   }/* end if() */
-   //the replacement is smaller, must contract the string
-   else if(findLen > repLen)
-   {
-      while((tmp = strstr(pStr, pFind)) != NULL)
-      {
-         for(i = 0; i < repLen; i++)
-         {
-            *tmp = pRep[i];
-            tmp++;
-         }/* end for() */
-         while(*tmp != NULLSTR)
-         {
-            *tmp = *(tmp+diff);
-            if(*tmp == NULLSTR){ break;}
-            tmp++;
-         }/* end for() */
-         count++;
-      }/* end while() */
+   // An empty search string would never terminate, so there is nothing to do
+   if (find.empty()) {
+      return 0;
    }
-   //the replacement is bigger, must expand the string
-   else// (findLen < repLen)
-   {
-      pSubStr = pStr;
-      while((tmp = strstr(pSubStr, pFind)) != NULL)
-      {
-         end   = (int)strlen(pStr);
-         start = (end - 1) - (int)strlen(tmp) + findLen;
-         for(i = end; i > start; i--)
-         {
-            pStr[i+diff] = pStr[i];
-         }
-         for(i = 0; i < repLen; i++)
-         {
-            *tmp = pRep[i];
-            tmp++;
-         }/* end for() */
-         /* skip past the replacement */
-         pSubStr = tmp;
-         count++;
-      }/* end while() */
-   }/* end else() */
 
+   // Replacing text with itself changes nothing; just count the matches
+   if (find == rep) {
+      return MyStrOccur(pStr, pFind);
+   }
+
+   // Work on a std::string copy, then write the result back to the caller's buffer
+   std::string text(pStr);
+   int count = 0;
+   if (find.size() >= rep.size()) {
+      /*
+      Replacement is not longer than the search text. As in the original
+      implementation, each search restarts from the beginning of the string,
+      so a match formed by an earlier replacement is also replaced.
+      */
+      std::size_t pos = text.find(find);
+      while (pos != std::string::npos) {
+         // Swap in the replacement and count it
+         text.replace(pos, find.size(), rep);
+         count++;
+
+         // Search again from the start of the string
+         pos = text.find(find);
+      }
+   } else {
+      // Replacement is longer, so continue searching after each replacement
+      std::size_t pos = text.find(find);
+      while (pos != std::string::npos) {
+         // Swap in the replacement and count it
+         text.replace(pos, find.size(), rep);
+         count++;
+
+         // Resume the search just past the inserted text
+         pos = text.find(find, pos + rep.size());
+      }
+   }
+
+   // Copy the result back (the caller guarantees enough space)
+   WriteToCallerBuffer(pStr, text);
    return count;
-}/* end MyStrRep() */
+} /* end MyStrRep() */
 
 /******************************************************************************
 MyStrOccur()
 
-Counts and returns the number of occurrences of pFind in the provided string 
-(pStr). 
+Counts and returns the number of occurrences of pFind in the provided string
+(pStr).
 ******************************************************************************/
-int MyStrOccur(UnmoveableString pStr, IroncladString pFind)
-{
-   int count;
-   char * pTmp;
+int MyStrOccur(IroncladString pStr, IroncladString pFind) {
+   const std::string_view text(pStr);
+   const std::string_view find(pFind);
 
-   count = 0;
-   pTmp = pStr;
+   // An empty search string would never terminate, so report no matches
+   if (find.empty()) {
+      return 0;
+   }
 
-   while((pTmp = strstr(pTmp, pFind)) != NULL)
-   { 
+   // Count non-overlapping matches, moving past each one found
+   int count = 0;
+   for (std::size_t pos = text.find(find); pos != std::string_view::npos;
+        pos = text.find(find, pos + find.size())) {
       count++;
-      pTmp += strlen(pFind);
    }
 
    return count;
-}/* end MyStrOccur() */
+} /* end MyStrOccur() */
 
 /******************************************************************************
 MyStrDiff()
 
 Reduce two strings into portions that are different.
 ******************************************************************************/
-void MyStrDiff(UnmoveableString pStr1, UnmoveableString pStr2)
-{
-   int i, iLeft, r1, r2, len;
-
-   if(strcmp(pStr1, pStr2) == 0)
-   {
+void MyStrDiff(UnmoveableString pStr1, UnmoveableString pStr2) {
+   // Identical strings have no differing portion at all
+   if (std::strcmp(pStr1, pStr2) == 0) {
       pStr1[0] = NULLSTR;
       pStr2[0] = NULLSTR;
       return;
    }
-   r1 = strlen(pStr1);
-   r2 = strlen(pStr2);
-   if(r1 < r2) 
-   {
-      len = r1;
-   }
-   else
-   {
-      len = r2;
+
+   // Lengths of both strings, and the length they have in common
+   int r1 = static_cast<int>(std::strlen(pStr1));
+   int r2 = static_cast<int>(std::strlen(pStr2));
+   const int len = (std::min)(r1, r2);
+
+   // Blank out the matching characters on the left-hand side
+   int iLeft = 0;
+   while ((iLeft < len) && (pStr1[iLeft] == pStr2[iLeft])) {
+      pStr1[iLeft] = ' ';
+      pStr2[iLeft] = ' ';
+      iLeft++;
    }
 
-   //left-hand side of string
-   for(i = 0; i < len; i++)
-   {
-      if(pStr1[i] == pStr2[i])
-      {
-         pStr1[i] = ' ';
-         pStr2[i] = ' ';
-      }
-      else //strings no longer match on left-hand side
-      {
-         break;
-      }
-   }/* end for() */
-   iLeft = i;
-
-   //right-hand side of string
+   // Blank out the matching characters on the right-hand side
    r1 = r1 - 1;
    r2 = r2 - 1;
-   while(pStr1[r1] == pStr2[r2])
-   {
+
+   // The index checks prevent reading before the start of either string
+   while ((r1 >= 0) && (r2 >= 0) && (pStr1[r1] == pStr2[r2])) {
       pStr1[r1--] = ' ';
       pStr2[r2--] = ' ';
-      if((r1 == iLeft) || (r2 == iLeft))
-      {
-         break;
-      }/* end if() */
-   }/* end while() */
 
-   //trim whitespace
+      // Stop once the right-hand scan reaches the left-hand boundary
+      if ((r1 == iLeft) || (r2 == iLeft)) {
+         break;
+      }
+   }
+
+   // Remove the blanked-out characters
    MyTrim(pStr1);
    MyTrim(pStr2);
-}/* end MyStrDiff() */
+} /* end MyStrDiff() */
 
 /******************************************************************************
 MyStrProtect()
@@ -1087,136 +1107,136 @@ MyStrProtect()
 Adjust a string to protect the given parameter name. Surrounds all occurences
 of name with '_' chars. For example, "par_x1" becomes "_par_x1_".
 ******************************************************************************/
-void MyStrProtect(UnmoveableString pStr, IroncladString pName)
-{
-   if(strstr(pStr, pName) == NULL)
-   {
+void MyStrProtect(UnmoveableString pStr, IroncladString pName) {
+   // Nothing to do if the name does not appear in the string
+   if (!Contains(pStr, pName)) {
       return;
    }
 
-   char pProtectedName[DEF_STR_SZ];
-   //make space for extra chars
-   pStr[strlen(pStr)] = NULLSTR;
-   pStr[strlen(pStr)] = NULLSTR;
-   sprintf(pProtectedName, "_%s_", pName);
-   MyStrRep(pStr, pName, pProtectedName);
-}/* end MyStrProtect() */
+   // Replace each occurrence of the name with _name_
+   const std::string protectedName = "_" + std::string(pName) + "_";
+   MyStrRep(pStr, pName, protectedName.c_str());
+} /* end MyStrProtect() */
 
 /******************************************************************************
 MyStrUnProtect()
 
-Adjust a string to unprotect the given parameter name. For example, if name is 
+Adjust a string to unprotect the given parameter name. For example, if name is
 "par_x1" then "_par_x1_" becomes "par_x1".
 ******************************************************************************/
-void MyStrUnProtect(UnmoveableString pStr, IroncladString pName)
-{
-   char pProtectedName[DEF_STR_SZ];
-   sprintf(pProtectedName, "_%s_", pName);
-   MyStrRep(pStr, pProtectedName, pName);
-}/* end MyStrUnProtect() */
+void MyStrUnProtect(UnmoveableString pStr, IroncladString pName) {
+   // Replace each occurrence of _name_ with the bare name
+   const std::string protectedName = "_" + std::string(pName) + "_";
+   MyStrRep(pStr, protectedName.c_str(), pName);
+} /* end MyStrUnProtect() */
 
 /******************************************************************************
 GetInFileName()
 
-Retrieves a pointer to a global string that is the name of the main 
-configuration file. This is a temporary file that does not include the 
+Retrieves a pointer to a global string that is the name of the main
+configuration file. This is a temporary file that does not include the
 surrogate model sections.
 ******************************************************************************/
-UnmoveableString GetInFileName(void)
-{
+UnmoveableString GetInFileName(void) {
 #ifdef ISOFIT_BUILD
-   strcpy(gInFileName, GetOstFileName());
+   // IsoFit builds use the Ostrich input file directly
+   CopyToBuffer(gInFileName, GetOstFileName());
    return gInFileName;
 #else
-   FILE * pNew, * pOld;
-   char * pStr;
+   // The temporary file is only created on the first call
    static bool bFirstTime = true;
-
-   if(bFirstTime == false) return gInFileName;
-
-   bFirstTime = false;
-
-   pOld = fopen(GetOstFileName(), "r");
-   if(pOld == NULL)
-   {
-      FileOpenFailure("GetInFileName()", GetOstFileName());
-   }/* end if() */
-   //don't create temp file if no surrogate model
-  if(CheckToken(pOld, "BeginSurrogateModels", GetOstFileName()) == false)
-   {
-      fclose(pOld);
-      strcpy(gInFileName, GetOstFileName());
+   if (!bFirstTime) {
       return gInFileName;
    }
 
-   pStr = MyTempName(gInFileName);
-   pNew = fopen(pStr, "w");
-   if(pNew == NULL)
-   {
-      FileOpenFailure("GetInFileName()", pStr);
-   }/* end if() */
-   
-   while(1) //search for beginning of surrogates section
-   {  
-      if(feof(pOld) != 0) //section doesn't exist
-      {
-         goto exit_function;
-      }/* end if() */
-      fgets(gLine, gLineSize, pOld);
+   bFirstTime = false;
 
-      if(gLine[0] != '#') //not a comment line
-      {
-         if(strstr(gLine, "BeginSurrogateModels") == NULL) // not beginning
-         {
-            fputs(gLine, pNew);
-         }
-         else
-         {
-            break; //exit while loop
-         }
-      }/* end if() */
-   }/* end while() */
+   // Open the Ostrich input file for reading
+   std::ifstream oldFile(GetOstFileName());
+   if (!oldFile.is_open()) {
+      FileOpenFailure("GetInFileName()", GetOstFileName());
+      return gInFileName;
+   }
 
-   while(1) //search for end of surrogates section
-   {  
-      if(feof(pOld) != 0)
-      {
-         fclose(pNew);
-         fclose(pOld);
-         MissingTokenFailure("EndSurrogateModels", GetOstFileName());
-         return NULL;
-      }/* end if() */
-      fgets(gLine, gLineSize, pOld);
+   // Look for a surrogate models section (ignoring comment lines)
+   std::string line;
+   bool hasSurrogates = false;
+   while (std::getline(oldFile, line)) {
+      // Stop at the first non-comment line holding the begin token
+      if ((!IsCommentLine(line)) && Contains(line, "BeginSurrogateModels")) {
+         hasSurrogates = true;
+         break;
+      }
+   }
 
-      if(gLine[0] != '#') //not a comment line
-      {
-         if(strstr(gLine, "EndSurrogateModels") != NULL) // not beginning
-         {
-            break;
-         }
-      }/* end if() */
-   }/* end while() */
+   // Don't create a temporary file if there is no surrogate model
+   if (!hasSurrogates) {
+      CopyToBuffer(gInFileName, GetOstFileName());
+      return gInFileName;
+   }
 
-   //copy remaining data lines
-   while(1)
-   {  
-      fgets(gLine, gLineSize, pOld);
+   // Create the temporary file that will hold the main configuration
+   const char * pNewName = MyTempName(gInFileName);
+   std::ofstream newFile(pNewName);
+   if (!newFile.is_open()) {
+      FileOpenFailure("GetInFileName()", pNewName);
+      return gInFileName;
+   }
 
-      if(feof(pOld) != 0) break;
+   /*
+   Go back to the start of the input file so the configuration that comes
+   before the surrogate section is copied too. (The original C version never
+   rewound the file here, so those lines were left out of the temporary file.)
+   clear() resets the stream state before seekg() moves back to the beginning.
+   */
+   oldFile.clear();
+   oldFile.seekg(0);
 
-      if(gLine[0] != '#') //not a comment line
-      {
-         fputs(gLine, pNew);
-      }      
-   }/* end while() */
+   // Copy non-comment lines up to the start of the surrogate section
+   while (std::getline(oldFile, line)) {
+      // Comment lines are never copied
+      if (IsCommentLine(line)) {
+         continue;
+      }
 
-exit_function :
-   fclose(pNew);
-   fclose(pOld);
+      // Stop copying at the start of the surrogate section
+      if (Contains(line, "BeginSurrogateModels")) {
+         break;
+      }
+
+      // Any other line belongs to the main configuration
+      WriteCopiedLine(newFile, line, oldFile);
+   }
+
+   // Skip lines up to and including the end of the surrogate section
+   bool foundEnd = false;
+   while (std::getline(oldFile, line)) {
+      // The section ends at the first non-comment line holding the end token
+      if ((!IsCommentLine(line)) && Contains(line, "EndSurrogateModels")) {
+         foundEnd = true;
+         break;
+      }
+   }
+
+   // A section that is never closed is a fatal input error
+   if (!foundEnd) {
+      // Close the files first, since the failure handler ends the program
+      newFile.close();
+      oldFile.close();
+      MissingTokenFailure("EndSurrogateModels", GetOstFileName());
+      return nullptr;
+   }
+
+   // Copy the remaining non-comment lines
+   while (std::getline(oldFile, line)) {
+      if (!IsCommentLine(line)) {
+         WriteCopiedLine(newFile, line, oldFile);
+      }
+   }
 
    return gInFileName;
 #endif
-}/* end GetInFileName() */
+} /* end GetInFileName() */
 
 /******************************************************************************
 GetSrgFileName()
@@ -1224,270 +1244,248 @@ GetSrgFileName()
 Retrieves a pointer to a global string that is the name of the surrogate models
 configuration file. This is a temporary file.
 ******************************************************************************/
-UnmoveableString GetSrgFileName(void)
-{
-   FILE * pNew, * pOld;
-   char * pStr;
+UnmoveableString GetSrgFileName(void) {
+   // The temporary file is only created on the first call
    static bool bFirstTime = true;
-
-   if(bFirstTime == false) return gSrgFileName;
+   if (!bFirstTime) {
+      return gSrgFileName;
+   }
 
    bFirstTime = false;
 
-   pOld = fopen(GetOstFileName(), "r");
-   if(pOld == NULL)
-   {
+   // Open the Ostrich input file for reading
+   std::ifstream oldFile(GetOstFileName());
+   if (!oldFile.is_open()) {
       FileOpenFailure("GetSrgFileName()", GetOstFileName());
-   }/* end if() */
+      return gSrgFileName;
+   }
 
-   pStr = MyTempName(gSrgFileName);
-   pNew = fopen(pStr, "w");
-   if(pNew == NULL)
-   {
-      FileOpenFailure("GetSrgFileName()", pStr);
-   }/* end if() */
-   
-   while(1) //search for beginning of surrogates section
-   {  
-      if(feof(pOld) != 0) //section doesn't exist
-      {
-         fclose(pNew);
-         fclose(pOld);
-         MissingTokenFailure("BeginSurrogateModels", GetOstFileName());
-         return NULL;
-      }/* end if() */
-      fgets(gLine, gLineSize, pOld);
+   // Create the temporary file that will hold the surrogate section
+   const char * pNewName = MyTempName(gSrgFileName);
+   std::ofstream newFile(pNewName);
+   if (!newFile.is_open()) {
+      FileOpenFailure("GetSrgFileName()", pNewName);
+      return gSrgFileName;
+   }
 
-      if(gLine[0] != '#') //not a comment line
-      {
-         if(strstr(gLine, "BeginSurrogateModels") != NULL) // not beginning
-         {
-            fputs(gLine, pNew);
-            break;
-         }
-      }/* end if() */
-   }/* end while() */
+   // Search for the beginning of the surrogates section and copy that line
+   std::string line;
+   bool foundBegin = false;
+   while (std::getline(oldFile, line)) {
+      // The begin line itself is the first line of the new file
+      if ((!IsCommentLine(line)) && Contains(line, "BeginSurrogateModels")) {
+         WriteCopiedLine(newFile, line, oldFile);
+         foundBegin = true;
+         break;
+      }
+   }
 
-   while(1) //search for end of surrogates section
-   {  
-      if(feof(pOld) != 0)
-      {
-         fclose(pNew);
-         fclose(pOld);
-         MissingTokenFailure("EndSurrogateModels", GetInFileName());
-         return NULL;
-      }/* end if() */
-      fgets(gLine, gLineSize, pOld);
+   // A missing surrogate section is a fatal input error
+   if (!foundBegin) {
+      // Close the files first, since the failure handler ends the program
+      newFile.close();
+      oldFile.close();
+      MissingTokenFailure("BeginSurrogateModels", GetOstFileName());
+      return nullptr;
+   }
 
-      if(gLine[0] != '#') //not a comment line
-      {
-         fputs(gLine, pNew);
-     
-         if(strstr(gLine, "EndSurrogateModels") != NULL) //found end
-         {
-            break;
-         }
-      }/* end if() */
-   }/* end while() */
+   // Copy non-comment lines up to and including the end of the section
+   bool foundEnd = false;
+   while (std::getline(oldFile, line)) {
+      // Comment lines are never copied
+      if (IsCommentLine(line)) {
+         continue;
+      }
 
-   fclose(pNew);
-   fclose(pOld);
+      // Copy the line, then stop if it closes the section
+      WriteCopiedLine(newFile, line, oldFile);
+      if (Contains(line, "EndSurrogateModels")) {
+         foundEnd = true;
+         break;
+      }
+   }
+
+   // A section that is never closed is a fatal input error
+   if (!foundEnd) {
+      // Close the files first, since the failure handler ends the program
+      newFile.close();
+      oldFile.close();
+      MissingTokenFailure("EndSurrogateModels", GetInFileName());
+      return nullptr;
+   }
 
    return gSrgFileName;
-}/* end GetSrgFileName() */
+} /* end GetSrgFileName() */
 
 /******************************************************************************
 GetDynFileName()
 
-Retrieves a pointer to a global string that is the name of one of the 
+Retrieves a pointer to a global string that is the name of one of the
 surrogate models configuration file. This is a temporary file.
 ******************************************************************************/
-UnmoveableString GetDynFileName(IroncladString pTok)
-{
-   static bool first_time = true;
-   char beg_tok[DEF_STR_SZ], end_tok[DEF_STR_SZ];
-   FILE * pNew, * pOld;
-   char * pStr;
+UnmoveableString GetDynFileName(IroncladString pTok) {
+   // Each call replaces the previous temporary file, so delete the old one
+   static bool firstTime = true;
+   if (!firstTime) {
+      RemoveFileQuietly(gDynFileName);
+   }
 
-   if(first_time == false){
-      remove(gDynFileName);}
-   first_time = false;
-   if(pTok == NULL) return NULL;
+   firstTime = false;
 
-   //generate dynamic tokens and filename
-   sprintf(beg_tok, "Begin_%s_Model", pTok);
-   sprintf(end_tok, "End_%s_Model", pTok);
+   // A null token just cleans up the last temporary file
+   if (pTok == nullptr) {
+      return nullptr;
+   }
 
-   pOld = fopen(GetSrgFileName(), "r");
-   if(pOld == NULL)
-   {
+   // Generate the section tokens for this surrogate model
+   const std::string begTok = "Begin_" + std::string(pTok) + "_Model";
+   const std::string endTok = "End_" + std::string(pTok) + "_Model";
+
+   // Read from the surrogate module configuration file
+   std::ifstream oldFile(GetSrgFileName());
+   if (!oldFile.is_open()) {
       FileOpenFailure("GetDynFileName()", GetSrgFileName());
-   }/* end if() */
+      return gDynFileName;
+   }
 
-   pStr = MyTempName(gDynFileName);
-   pNew = fopen(pStr, "w");
-   if(pNew == NULL)
-   {
-      FileOpenFailure("GetDynFileName()", pStr);
-   }/* end if() */
-   
-   while(1) //search for beginning of surrogate section
-   {  
-      if(feof(pOld) != 0) //section doesn't exist
-      {
-         fclose(pNew);
-         fclose(pOld);
-         MissingTokenFailure(beg_tok, GetSrgFileName());
-         return NULL;
-      }/* end if() */
-      fgets(gLine, gLineSize, pOld);
+   // Create the temporary file that will hold this model's section
+   const char * pNewName = MyTempName(gDynFileName);
+   std::ofstream newFile(pNewName);
+   if (!newFile.is_open()) {
+      FileOpenFailure("GetDynFileName()", pNewName);
+      return gDynFileName;
+   }
 
-      if(gLine[0] != '#') //not a comment line
-      {
-         if(strstr(gLine, beg_tok) != NULL) // beginning
-         {
-            fputs(gLine, pNew);
-            break;
-         }
-      }/* end if() */
-   }/* end while() */
+   // Search for the beginning of the model's section and copy that line
+   std::string line;
+   bool foundBegin = false;
+   while (std::getline(oldFile, line)) {
+      // The begin line itself is the first line of the new file
+      if ((!IsCommentLine(line)) && Contains(line, begTok)) {
+         WriteCopiedLine(newFile, line, oldFile);
+         foundBegin = true;
+         break;
+      }
+   }
 
-   while(1) //search for end of surrogate section
-   {  
-      if(feof(pOld) != 0)
-      {
-         fclose(pNew);
-         fclose(pOld);
-         MissingTokenFailure(end_tok, GetSrgFileName());
-         return NULL;
-      }/* end if() */
-      fgets(gLine, gLineSize, pOld);
+   // A missing model section is a fatal input error
+   if (!foundBegin) {
+      // Close the files first, since the failure handler ends the program
+      newFile.close();
+      oldFile.close();
+      MissingTokenFailure(begTok.c_str(), GetSrgFileName());
+      return nullptr;
+   }
 
-      if(gLine[0] != '#') //not a comment line
-      {
-         fputs(gLine, pNew);
-     
-         if(strstr(gLine, end_tok) != NULL) //found end
-         {
-            break;
-         }
-      }/* end if() */
-   }/* end while() */
+   // Copy non-comment lines up to and including the end of the section
+   bool foundEnd = false;
+   while (std::getline(oldFile, line)) {
+      // Comment lines are never copied
+      if (IsCommentLine(line)) {
+         continue;
+      }
 
-   fclose(pNew);
-   fclose(pOld);
+      // Copy the line, then stop if it closes the section
+      WriteCopiedLine(newFile, line, oldFile);
+      if (Contains(line, endTok)) {
+         foundEnd = true;
+         break;
+      }
+   }
+
+   // A section that is never closed is a fatal input error
+   if (!foundEnd) {
+      // Close the files first, since the failure handler ends the program
+      newFile.close();
+      oldFile.close();
+      MissingTokenFailure(endTok.c_str(), GetSrgFileName());
+      return nullptr;
+   }
 
    return gDynFileName;
-}/* end GetDynFileName() */
+} /* end GetDynFileName() */
 
 /******************************************************************************
 FindToken()
 
-Locates the token in the file, file pointer will be positioned at the 
+Locates the token in the file, file pointer will be positioned at the
 following line.
 ******************************************************************************/
-void FindToken(FILE * pFile, IroncladString token, IroncladString pName)
-{
+void FindToken(FILE * pFile, IroncladString token, IroncladString pName) {
+   // Clear the shared line buffer before searching
    gLine[0] = NULLSTR;
 
-   do //search for token
-   {  
-      if(feof(pFile) != 0)
-      {
-         fclose(pFile);
+   // Read lines until a non-comment line containing the token is found
+   do {
+      // Running out of file means the required token is missing
+      if (std::feof(pFile) != 0) {
+         std::fclose(pFile);
          MissingTokenFailure(token, pName);
-      }/* end if() */
-      fgets(gLine, gLineSize, pFile);
-   }while((gLine[0] == '#') || (strstr(gLine, token) == NULL));
-} /* end FindTOken() */
+      }
+
+      // Read the next line into the shared buffer
+      std::fgets(gLine.data(), LineBufferSize(), pFile);
+   } while ((gLine[0] == '#') || (std::strstr(gLine.data(), token) == nullptr));
+} /* end FindToken() */
 
 /******************************************************************************
 CheckToken()
 
-Checks to see if the token exists in the file, file pointer will be 
+Checks to see if the token exists in the file, file pointer will be
 positioned at the following line if token is found, else file will
 be rewound.
 ******************************************************************************/
-bool CheckToken(FILE * pFile, IroncladString token, IroncladString pName)
-{
+bool CheckToken(FILE * pFile, IroncladString token, IroncladString pName) {
+   // Clear the shared line buffer before searching
    gLine[0] = NULLSTR;
-   do //search for token
-   {  
-      if(feof(pFile) != 0)
-      {
-         rewind(pFile);
-         return(false);
-      }/* end if() */
-      fgets(gLine, gLineSize, pFile);
-   }while((gLine[0] == '#') || (strstr(gLine, token) == NULL));
 
-   return(true);
-}/* end CheckToken() */
+   // Read lines until a non-comment line containing the token is found
+   do {
+      // Running out of file means the token is absent; rewind for the caller
+      if (std::feof(pFile) != 0) {
+         std::rewind(pFile);
+         return false;
+      }
+
+      // Read the next line into the shared buffer
+      std::fgets(gLine.data(), LineBufferSize(), pFile);
+   } while ((gLine[0] == '#') || (std::strstr(gLine.data(), token) == nullptr));
+   return true;
+} /* end CheckToken() */
 
 /******************************************************************************
 InitDataLine()
 
 Initialize the data line. Passing a NULL argument will free up the memory.
 ******************************************************************************/
-void InitDataLine(IroncladString pName)
-{
-   int maxLineSize = 0;
-   int lineSize = 0;
-   char c;
-
-   if(pName == NULL)
-   {
-      delete [] gLine;
-      gLineSize = 0;
+void InitDataLine(IroncladString pName) {
+   // A null file name releases the line buffer
+   if (pName == nullptr) {
+      std::vector<char>().swap(gLine);
       return;
    }
 
-   FILE * pFile = fopen(pName, "r");
-   
-   if(pFile == NULL)
-   {
-      printf("InitDataLine() : Couldn't open file |%s|\n", pName);
+   // Find the longest line in the file
+   const int longest = LongestLineInFile(pName);
+   if (longest < 0) {
+      std::cout << "InitDataLine() : Couldn't open file |" << pName << "|\n";
       return;
-   }/* end if() */
-
-   while(feof(pFile) == 0) 
-   {
-      c = (char)(fgetc(pFile));
-      lineSize++;
-      if(c == '\n')
-      {
-         if(lineSize > maxLineSize){
-            maxLineSize = lineSize;
-         }
-         lineSize = 0;
-      }
-   }/* end while() */
-
-   fclose(pFile);
-
-   //last line might not end in a carriage return
-   if(lineSize > maxLineSize){
-      maxLineSize = lineSize;
    }
-   
-   maxLineSize *= 2;
-   if(maxLineSize > gLineSize){
-      delete [] gLine;
-      gLineSize = maxLineSize;
-      NEW_PRINT("char *", gLineSize);
-      gLine = new char[gLineSize];
-      MEM_CHECK(gLine);
+
+   // Allow twice the longest line, and only ever grow the buffer
+   const std::size_t required = 2 * static_cast<std::size_t>(longest);
+   if (required > gLine.size()) {
+      gLine.assign(required, NULLSTR);
    }
-}/* end InitDataLine() */
+} /* end InitDataLine() */
 
 /******************************************************************************
 GetCurDataLine()
 
 Retrieve current line of input (whatever is stored in gLine).
 ******************************************************************************/
-char * GetCurDataLine(void)
-{
-   return gLine;
+char * GetCurDataLine(void) {
+   return gLine.data();
 } /* end GetCurDataLine() */
 
 /******************************************************************************
@@ -1495,52 +1493,39 @@ GetNxtDataLine()
 
 Retrieve next line of input, skipping over comments and blank lines.
 ******************************************************************************/
-char * GetNxtDataLine(FILE * pFile, IroncladString pName)
-{
+char * GetNxtDataLine(FILE * pFile, IroncladString pName) {
+   // Clear the shared line buffer before reading
    gLine[0] = NULLSTR;
 
-   do //skip over comments (lines whose first char is '#')
-   {  
-      if(feof(pFile) != 0)
-      {
-         fclose(pFile);
+   // Skip over comments (lines whose first char is '#') and blank lines
+   do {
+      // Running out of file here is an error
+      if (std::feof(pFile) != 0) {
+         std::fclose(pFile);
          EndOfFileFailure("GetNxtDataLine", pName);
-      }/* end if() */
-      fgets(gLine, gLineSize, pFile);
-      MyTrim(gLine);
-   }while((gLine[0] == '#') || (gLine[0] == NULLSTR));
+      }
 
-  return gLine;
-}/* end GetNxtDataLine() */
-
-/******************************************************************************
-IsWhitespace()
-
-Returns true if char is whitespace, false otherwise.
-******************************************************************************/
-bool IsWhitespace(char c)
-{
-   if(c == ' ')  return true;
-   if(c == '\t') return true;
-   if(c == '\n') return true;
-   if(c == '\r') return true;
-   return false;
-}/* end IsWhitespace() */
+      // Read the next line and strip surrounding whitespace
+      std::fgets(gLine.data(), LineBufferSize(), pFile);
+      MyTrim(gLine.data());
+   } while ((gLine[0] == '#') || (gLine[0] == NULLSTR));
+   return gLine.data();
+} /* end GetNxtDataLine() */
 
 /******************************************************************************
 IsNumeric()
 
 Returns true if char is consistent with a numerical value, false otherwise.
 ******************************************************************************/
-bool IsNumeric(char c)
-{
-   if((c >= '0') && (c <= '9')) return true;
-   if((c == 'E') || (c == 'e')) return true;
-   if(c == '.') return true;
-   if(c == '+') return true;
-   if(c == '-') return true;
-   return false;
-}/* end IsNumeric() */
+bool IsNumeric(char c) {
+   // Digits are numeric
+   if ((c >= '0') && (c <= '9')) {
+      return true;
+   }
+
+   // Exponent markers, decimal point and signs can appear in numbers too
+   return (c == 'E') || (c == 'e') || (c == '.') || (c == '+') || (c == '-');
+} /* end IsNumeric() */
 
 /******************************************************************************
 ExtractFileName()
@@ -1550,29 +1535,36 @@ so are terminated by TAB or ';' characters.
 
 Returns the index of the beginning of the next string in pLine.
 ******************************************************************************/
-int ExtractFileName(IroncladString pLine, UnmoveableString pOut)
-{
-   int i,j;
+int ExtractFileName(IroncladString pLine, UnmoveableString pOut) {
+   int i = 0;
 
-   i = 0;  
-   j = 0;
-   while((IsWhitespace(pLine[i]) == true) || (pLine[i] == ';')) { i++;} 
-   while(((IsWhitespace(pLine[i]) == false) || (pLine[i] == ' ')) && (pLine[i] != ';'))
-   { 
-      if(pLine[i] == NULLSTR){break;}
-
-      pOut[j] = pLine[i];
+   // Skip leading whitespace and separators
+   while (IsWhitespace(pLine[i]) || (pLine[i] == ';')) {
       i++;
-      j++;
-   }   
-   pOut[j] = NULLSTR;
-   //For Linux compatibility, must trim off any trailing whitespace
-   j--;
-   while(pOut[j] == ' '){pOut[j] = NULLSTR; j--;}
+   }
 
-   if(pLine[i] == ';'){i++;}//skip past semi-colon to prevent future parse errors
+   // Copy characters up to a tab, newline, carriage return, ';' or end of string
+   std::string name;
+   while ((!IsWhitespace(pLine[i]) || (pLine[i] == ' ')) && (pLine[i] != ';') &&
+          (pLine[i] != NULLSTR)) {
+      name.push_back(pLine[i]);
+      i++;
+   }
+
+   // For Linux compatibility, trim off any trailing spaces
+   while ((!name.empty()) && (name.back() == ' ')) {
+      name.pop_back();
+   }
+
+   WriteToCallerBuffer(pOut, name);
+
+   // Skip past a semi-colon to prevent future parse errors
+   if (pLine[i] == ';') {
+      i++;
+   }
+
    return i;
-}/* end ExtractFileName() */
+} /* end ExtractFileName() */
 
 /******************************************************************************
 ExtractString()
@@ -1584,130 +1576,99 @@ Returns the index of the beginning of the next string in pLine.
 
 Returns -1 if no whitespace tokens could be find.
 ******************************************************************************/
-int ExtractString(IroncladString pLine, UnmoveableString pOut)
-{
-   int i, j;
-
-   i = 0;  
-   j = 0;
-   //skip any leading whitespace...
-   while((pLine[i] == ' ') || (pLine[i] == '\t')) { i++;}
-   //read until more whitespace is detected....
-   while((pLine[i] != ' ') && (pLine[i] != '\t')) 
-   { 
-      if(pLine[i] == NULLSTR){pOut[j] = NULLSTR; return -1;} //end of string
-      if(pLine[i] == '\n'){pOut[j] = NULLSTR; return -1;} //end of line
-      if(pLine[i] == '\r'){pOut[j] = NULLSTR; return -1;} //end of line
-
-      pOut[j] = pLine[i];
-      i++;
-      j++;
-   }
-   pOut[j] = NULLSTR;
-   return i;
-}/* end ExtractString() */
+int ExtractString(IroncladString pLine, UnmoveableString pOut) {
+   // Read the token, then copy it into the caller's buffer
+   std::string token;
+   const int next = ExtractToken(pLine, token);
+   WriteToCallerBuffer(pOut, token);
+   return next;
+} /* end ExtractString() */
 
 /******************************************************************************
 ExtractColString()
 
-Parse a column string from pLine. Column strings are separated/terminated by 
+Parse a column string from pLine. Column strings are separated/terminated by
 the 'tok' character.
 
 Returns the index of the beginning of the next string in pLine.
 
 Returns -1 if the specified token could not be found.
 ******************************************************************************/
-int ExtractColString(IroncladString pLine, UnmoveableString pOut, char tok)
-{
-   int i, j;
+int ExtractColString(IroncladString pLine, UnmoveableString pOut, char tok) {
+   std::string column;
+   int i = 0;
 
-   i = 0;  
-   j = 0;
-   //read until token is detected....
-   while(pLine[i] != tok)
-   { 
-      if(pLine[i] == (char)NULL){pOut[j] = (char)NULL; return -1;} //end of string
-      if(pLine[i] == '\n'){pOut[j] = (char)NULL; return -1;} //end of line
-      if(pLine[i] == '\r'){pOut[j] = (char)NULL; return -1;} //end of line
+   // Read until the separator character is found
+   while (pLine[i] != tok) {
+      // End of string or end of line before the separator: report -1
+      if ((pLine[i] == NULLSTR) || (pLine[i] == '\n') || (pLine[i] == '\r')) {
+         WriteToCallerBuffer(pOut, column);
+         return -1;
+      }
 
-      pOut[j] = pLine[i];
+      // Append the character to the column text
+      column.push_back(pLine[i]);
       i++;
-      j++;
    }
-   pOut[j] = (char)NULL;
-   
-   return (i+1); //inc. by 1 to skip over token
-}/* end ExtractColString() */
+
+   // Return the column text in the caller's buffer
+   WriteToCallerBuffer(pOut, column);
+
+   // Increment by 1 to skip over the separator
+   return i + 1;
+} /* end ExtractColString() */
 
 /******************************************************************************
 GetMaxLineSizeInString()
 
-Retruns maximum size of a line in the string.
+Returns maximum size of a line in the string.
 ******************************************************************************/
-int GetMaxLineSizeInString(char * pStr)
-{
-   int cur;
-   int max = 0;
-   while(*pStr != NULLSTR)
-   {
-      cur = 0;
-      while(*pStr != '\n')
-      {
-         cur++;
-         if(*pStr == NULLSTR)
-         {
-            break;
-         }
-         pStr++;
+int GetMaxLineSizeInString(IroncladString pStr) {
+   const std::string_view text(pStr);
+   std::size_t maxLength = 0;
+   std::size_t start = 0;
+
+   // Walk through the string one line at a time
+   while (start < text.size()) {
+      const std::size_t newline = text.find('\n', start);
+      std::size_t length = 0;
+      if (newline == std::string_view::npos) {
+         // The final unterminated line also counts its end-of-string marker
+         length = text.size() - start + 1;
+         start = text.size();
+      } else {
+         // A newline-terminated line counts only its visible characters
+         length = newline - start;
+         start = newline + 1;
       }
-      if(cur > max)
-      {
-         max = cur;
-      }
-      if(*pStr != NULLSTR)
-         pStr++;
-   }/* end while() */   
-   return (max+1); //include space for carriage return
-}/* end GetMaxLineSizeInString() */
+
+      maxLength = (std::max)(maxLength, length);
+   }
+
+   // Include space for carriage return
+   return static_cast<int>(maxLength) + 1;
+} /* end GetMaxLineSizeInString() */
 
 /******************************************************************************
 GetMaxLineSizeInFile()
 
-Retruns maximum size of a line in the file.
+Returns maximum size of a line in the file.
 ******************************************************************************/
-int GetMaxLineSizeInFile(char * fname)
-{
-   char c;
-   int cur_line_size;
-   int max_line_size;
-   FILE * pFile = fopen(fname, "r");
-   if(pFile == NULL)
-   {
+int GetMaxLineSizeInFile(IroncladString fname) {
+   // Unreadable files report a size of zero
+   const int longest = LongestLineInFile(fname);
+   if (longest < 0) {
       return 0;
    }
 
-   max_line_size = cur_line_size = 0;
-   while(!feof(pFile))
-   {
-      c = fgetc(pFile);
-      cur_line_size++;
-      if((c == '\n') || (c == EOF))
-      {
-         if (cur_line_size > max_line_size)
-         {
-            max_line_size = cur_line_size;
-         }
-         cur_line_size = 0;
-      }/* end if() */
-   }/* end while() */
-   fclose(pFile);
-   return (max_line_size+1);
-}/* end GetMaxLineSizeInFile() */
+   // Add one for the string terminator
+   return longest + 1;
+} /* end GetMaxLineSizeInFile() */
 
 /******************************************************************************
 ValidateExtraction()
 
-Tests the results of an ExtractColString() or ExtractString() call. Arguments 
+Tests the results of an ExtractColString() or ExtractString() call. Arguments
 are as follows:
 
 j    - result of previous call to ExtractColString() or ExtractString()
@@ -1717,22 +1678,28 @@ pF   - the name of the calling routine (for inclusing in an error message)
 
 Returns j or 0 if extraction is ok. Exits program gracefully otherwise.
 ******************************************************************************/
-int ValidateExtraction(int j, int cur, int last, const char * pF)
-{
-   if(j != -1) return j;
-   if(cur == (last-1)) return 0; //last item in sequence, so ok
-   char msg[DEF_STR_SZ];
-   sprintf(msg, "%s : Unexpected end of input", pF);
-   LogError(ERR_FILE_IO, msg);
+int ValidateExtraction(int j, int cur, int last, const char * pF) {
+   // A successful extraction is passed straight through
+   if (j != -1) {
+      return j;
+   }
+
+   // Reaching the end of the line on the last item in sequence is ok
+   if (cur == (last - 1)) {
+      return 0;
+   }
+
+   // Otherwise the input ended too early, which is fatal
+   const std::string msg = std::string(pF) + " : Unexpected end of input";
+   LogError(ERR_FILE_IO, msg.c_str());
    ExitProgram(1);
    return 0;
-}/* end ValidateExtraction() */
-
+} /* end ValidateExtraction() */
 
 /******************************************************************************
 CheckExtraction()
 
-Tests the results of an ExtractColString() or ExtractString() call. Arguments 
+Tests the results of an ExtractColString() or ExtractString() call. Arguments
 are as follows:
 
 j    - result of previous call to ExtractColString() or ExtractString()
@@ -1742,24 +1709,40 @@ pF   - the name of the calling routine (for inclusing in an error message)
 
 Returns j or 0 if extraction is ok. Logs and error and returns -1 otherwise.
 ******************************************************************************/
-int CheckExtraction(int j, int cur, int last, const char * pF)
-{
-   if(j != -1) return j;
-   if(cur == (last-1)) return 0; //last item in sequence, so ok
-   char msg[DEF_STR_SZ];
-   sprintf(msg, "%s : Unexpected end of input", pF);
-   LogError(ERR_FILE_IO, msg);
+int CheckExtraction(int j, int cur, int last, const char * pF) {
+   // A successful extraction is passed straight through
+   if (j != -1) {
+      return j;
+   }
+
+   // Reaching the end of the line on the last item in sequence is ok
+   if (cur == (last - 1)) {
+      return 0;
+   }
+
+   // Otherwise log the problem and let the caller decide what to do
+   const std::string msg = std::string(pF) + " : Unexpected end of input";
+   LogError(ERR_FILE_IO, msg.c_str());
    return -1;
-}/* end CheckExtraction() */
+} /* end CheckExtraction() */
 
 /******************************************************************************
 SortInc()
 
-Sorts a list of numbers in increasing order using quick sort algorithm.
+Sorts a list of numbers in increasing order.
 ******************************************************************************/
-void SortInc(Unmoveable1DArray v, int size)
-{
-   qsort((void *)v, (size_t)size, sizeof(double), CompDbl);
+void SortInc(Unmoveable1DArray v, int size) {
+   // Nothing to sort for empty (or invalid) sizes
+   if (size <= 0) {
+      return;
+   }
+
+   /*
+   std::qsort is kept (rather than std::sort) because it places equal values
+   such as 0.0 and -0.0 in exactly the same order as before, so any values
+   written out after sorting are unchanged.
+   */
+   std::qsort(v, static_cast<std::size_t>(size), sizeof(double), CompDbl);
 } /* end SortInc() */
 
 /******************************************************************************
@@ -1767,50 +1750,40 @@ MatMult()
 
 Multiplies two matrices and stores result in mOut.
 ******************************************************************************/
-void MatMult(Ironclad2DArray m1, Ironclad2DArray m2, Unmoveable2DArray mOut, 
-             int row1, int row2, int col2)
-{
-   int i;
-   int j;
-   int k;
-   double sum;
+void MatMult(Ironclad2DArray m1, Ironclad2DArray m2, Unmoveable2DArray mOut,
+             int row1, int row2, int col2) {
+   // Each output entry is the dot product of a row of m1 and a column of m2
+   for (int i = 0; i < row1; i++) {
+      for (int j = 0; j < col2; j++) {
+         double sum = 0.00;
 
-   for(i = 0; i < row1; i++)
-   {
-      for(j = 0; j < col2; j++)
-      {
-         sum = 0.00;
-         for(k = 0; k < row2; k++) 
-         {
+         // Accumulate in the same order as before so results are unchanged
+         for (int k = 0; k < row2; k++) {
             sum += (m1[i][k] * m2[k][j]);
-         }/* end for() */
+         }
+
          mOut[i][j] = sum;
-      }/* end for() */
-   }/* end for() */
-}/* end MatMult() */
+      }
+   }
+} /* end MatMult() */
 
 /******************************************************************************
 VectMult()
 
 Multiples a vector and a matrix and stores resulting vector in vOut.
 ******************************************************************************/
-void VectMult(Ironclad2DArray m, Ironclad1DArray v, Unmoveable1DArray vOut, 
-              int rows, int cols)
-{
-   double sum;
-   int i;
-   int j;
-   
-   for(i = 0; i < rows; i++)
-   {
-      sum = 0.00;
-      for(j = 0; j < cols; j++)
-      {
+void VectMult(Ironclad2DArray m, Ironclad1DArray v, Unmoveable1DArray vOut,
+              int rows, int cols) {
+   // Each output entry is the dot product of a matrix row with the vector
+   for (int i = 0; i < rows; i++) {
+      double sum = 0.00;
+      for (int j = 0; j < cols; j++) {
          sum += (m[i][j] * v[j]);
-      }/* end for() */
+      }
+
       vOut[i] = sum;
-   }/* end for() */
-}/* end VectMult() */
+   }
+} /* end VectMult() */
 
 /******************************************************************************
 MatInv()
@@ -1819,422 +1792,358 @@ Inverts a matrix and stores result in inv without altering m.
 
 Returns true if successful, false otehrwise.
 ******************************************************************************/
-bool MatInv(Ironclad2DArray m, Unmoveable2DArray inv, int size)
-{
-   int i;
-   int col;
-   int row;
-   int pivRow;
-   int pivCol;
-   double max;
-   double val;
-   double sf;
-   //declared static to avoid memory fragmentation
-   static double ** copy = NULL; 
-   static int lastSize = 0;
+bool MatInv(Ironclad2DArray m, Unmoveable2DArray inv, int size) {
+   // Working copy kept between calls to avoid repeated allocation
+   static std::vector<std::vector<double>> copy;
 
-   //empty input args signifies deletion of copy matrix
-   if((m == NULL) && (inv == NULL) && (size == 0))
-   {
-      for(i = 0; i < lastSize; i++){ delete [] copy[i];}
-      delete [] copy;
-      copy = NULL;
-      lastSize = 0;
+   // Empty input arguments signify deletion of the copy matrix
+   if ((m == nullptr) && (inv == nullptr) && (size == 0)) {
+      std::vector<std::vector<double>>().swap(copy);
       return true;
    }
 
    /*-------------------------------------------------
-   Copy input matrix and work off of the copy, because 
+   Copy input matrix and work off of the copy, because
    the inversion algorithm will destroy the input matrix.
    ---------------------------------------------------*/
-   if(size > lastSize) //resize copy, if necessary
-   {
-      for(i = 0; i < lastSize; i++){ delete [] copy[i];}
-      delete [] copy;
+   // Grow the copy if this matrix is larger than any seen before
+   if (size > static_cast<int>(copy.size())) {
+      copy.assign(size, std::vector<double>(size, 0.00));
+   }
 
-      NEW_PRINT("double *", size);
-      copy = new double *[size];
-      MEM_CHECK(copy);
-
-      for(row = 0; row < size; row++)
-      {
-         NEW_PRINT("double", size);
-         copy[row] = new double [size];
-         MEM_CHECK(copy[row]);
-      }   
-      lastSize = size;
-   }/* end if() */
-
-   //size only input arg signifies creation of copy matrix only
-   if((m == NULL) && (inv == NULL) && (size != 0))
-   {
+   // A size-only call signifies creation of the copy matrix only
+   if ((m == nullptr) && (inv == nullptr)) {
       return true;
    }
 
-   for(row = 0; row < size; row++)
-   {
-      for(col = 0; col < size; col++)
-      {
+   // Copy the input matrix
+   for (int row = 0; row < size; row++) {
+      for (int col = 0; col < size; col++) {
          copy[row][col] = m[row][col];
       }
-   }   
+   }
 
-   //init. inv. matrix to be identity 
-   for(row = 0; row < size; row++){
-    for(col = 0; col < size; col++){
-      inv[row][col] = 0.00;}}
-   for(row = 0; row < size; row++){
-      inv[row][row] = 1.00;}
+   // Initialize the inverse to the identity matrix
+   for (int row = 0; row < size; row++) {
+      for (int col = 0; col < size; col++) {
+         inv[row][col] = 0.00;
+      }
 
-   //use gauss-jordan with partial pivoting   
-   for(i = 0; i < size; i++)
-   {
-      //determine pivot row
-      max = fabs(copy[i][i]);
-      pivRow = i;
-      for(row = i; row < size; row++)
-      {
-         val = fabs(copy[row][i]);
-         if(val > max)
-         {
-            max = val;
+      inv[row][row] = 1.00;
+   }
+
+   // Use Gauss-Jordan elimination with partial pivoting
+   for (int i = 0; i < size; i++) {
+      // Determine the pivot row (largest magnitude in this column)
+      double maxVal = std::fabs(copy[i][i]);
+      int pivRow = i;
+      for (int row = i; row < size; row++) {
+         // Keep track of the largest magnitude seen so far
+         const double val = std::fabs(copy[row][i]);
+         if (val > maxVal) {
+            maxVal = val;
             pivRow = row;
-         }/* end if() */
-      }/* end for() */
+         }
+      }
 
-      //check for singular matrix
-      if(max <= NEARLY_ZERO) 
-      { 
+      // Check for a singular matrix
+      if (maxVal <= NEARLY_ZERO) {
          LogError(ERR_SING_MAT, "MatInv(): pivot too small");
          return false;
-      }/* end if() */  
+      }
 
-      //perform pivot
-      if(pivRow != i)
-      {
-         //swap rows of both matrices
-         for(pivCol = i; pivCol < size; pivCol++)
-         {
-            val = copy[i][pivCol];
-            copy[i][pivCol] = copy[pivRow][pivCol];
-            copy[pivRow][pivCol] = val;
-         }/* end for() */
-         for(pivCol = 0; pivCol < size; pivCol++)
-         {
-            val = inv[i][pivCol];
-            inv[i][pivCol] = inv[pivRow][pivCol];
-            inv[pivRow][pivCol] = val;
-         }/* end for() */
-      }/* end if() */    
+      // Perform the pivot by swapping rows of both matrices
+      if (pivRow != i) {
+         // Columns left of i are already zero in the working copy
+         for (int pivCol = i; pivCol < size; pivCol++) {
+            std::swap(copy[i][pivCol], copy[pivRow][pivCol]);
+         }
 
-      //perform gaussian elimination
-      for(row = 0; row < size; row++)
-      {
-         if(row != i)
-         {
-            sf = (copy[row][i] / copy[i][i]);
-            for(col = i; col < size; col++){copy[row][col] -= (sf*copy[i][col]);}
-            for(col = 0; col < size; col++){inv[row][col]-=(sf*inv[i][col]);}
-         }/* end if() */
-      }/* end for() */
-   }/* end for() */
+         // The whole row is swapped in the inverse
+         for (int pivCol = 0; pivCol < size; pivCol++) {
+            std::swap(inv[i][pivCol], inv[pivRow][pivCol]);
+         }
+      }
 
-   //divide through by diagonals
-   for(row = 0; row < size; row++)
-   {
-      sf = copy[row][row];
-      for(col = 0; col < size; col++)
-      {  
-         copy[row][col]   /= sf;
+      // Eliminate this column from every other row
+      for (int row = 0; row < size; row++) {
+         if (row != i) {
+            // Scale factor that zeroes this row's entry in column i
+            const double sf = (copy[row][i] / copy[i][i]);
+            for (int col = i; col < size; col++) {
+               copy[row][col] -= (sf * copy[i][col]);
+            }
+
+            // Apply the same row operation to the inverse
+            for (int col = 0; col < size; col++) {
+               inv[row][col] -= (sf * inv[i][col]);
+            }
+         }
+      }
+   }
+
+   // Divide each row through by its diagonal entry
+   for (int row = 0; row < size; row++) {
+      const double sf = copy[row][row];
+
+      // Scaling both matrices leaves the identity in the working copy
+      for (int col = 0; col < size; col++) {
+         copy[row][col] /= sf;
          inv[row][col] /= sf;
-      }/* end for() */
-   }/* end for() */
+      }
+   }
 
+   // The inverse is now complete
    return true;
-}/* end MatInv() */
+} /* end MatInv() */
 
 /******************************************************************************
 CholeskyDecomp()
 
 Decomposes matrix (A) into the product of a matrix (L) and it's transpose (LT),
-using Cholesky decomposition method. If matrix A is not symmetric, the 
-decomposition proceeds, but symmetry is faked by using the average of Aij and Aji 
-in place of non-symmetrical values. This allows the routine to be used in 
+using Cholesky decomposition method. If matrix A is not symmetric, the
+decomposition proceeds, but symmetry is faked by using the average of Aij and Aji
+in place of non-symmetrical values. This allows the routine to be used in
 situations where only approximate symmetry is required. Likewise, if matrix A is
 not positive definite, this too will be faked by using absolute values.
 
-Returns 
+Returns
     0  if A is symmetric and positive definite
     1  if A is positive definite, but non-symmetric
     2  if A is not positive definite, but is symmetric
     3  if A is not positive definite and non-symmetric
 ******************************************************************************/
-int CholeskyDecomp(Ironclad2DArray A, Unmoveable2DArray L, Unmoveable2DArray LT, int size)
-{
-   bool isSym, isPos;
-   int errCode;
-   int i, j, k;
-   double Aij, Aji, sum;
-
-   //check symmetry
-   isSym = true;
-   for(i = 0; i < size; i++)
-   {
-      for(j = 0; j < size; j++)
-      {
-         Aij = A[i][j];
-         Aji = A[j][i];
-         if(fabs(Aij - Aji) > NEARLY_ZERO)
-         {
+int CholeskyDecomp(Ironclad2DArray A, Unmoveable2DArray L, Unmoveable2DArray LT, int size) {
+   // Check symmetry
+   bool isSym = true;
+   for (int i = 0; i < size; i++) {
+      for (int j = 0; j < size; j++) {
+         if (std::fabs(A[i][j] - A[j][i]) > NEARLY_ZERO) {
             isSym = false;
          }
-      }/* end for() */
-   }/* end for() */
+      }
+   }
 
-   //Setup initial L matrix
-   for(i = 0; i < size; i++)
-   {
-      for(j = 0; j < size; j++)
-      {         
-         Aij = A[i][j];
-         Aji = A[j][i];
-         L[i][j] = 0.5*(Aij + Aji);
-      }/* end for() */
-   }/* end for() */
-   
-   //perform decomposition
-   isPos = true;
-   for(i = 0; i < size; i++)
-   {
-      for(j = i; j < size; j++)
-      {
-         for(sum = L[i][j], k = i - 1; k >= 0; k--)
-         {
-            sum -= L[i][k]*L[j][k];
-         }/* end for() */
-         if(i == j)
-         {
-            if(sum <= 0.00)
-            { 
-               isPos = false; 
-               sum = fabs(sum)+NEARLY_ZERO;
-            }/* end if() */
-            LT[j][i] = sqrt(sum);               
-         }/* end if() */
-         else
-         {
+   // Set up the initial L matrix as the symmetric average of A
+   for (int i = 0; i < size; i++) {
+      for (int j = 0; j < size; j++) {
+         L[i][j] = 0.5 * (A[i][j] + A[j][i]);
+      }
+   }
+
+   // Perform the decomposition
+   bool isPos = true;
+   for (int i = 0; i < size; i++) {
+      for (int j = i; j < size; j++) {
+         // Subtract the contributions of the previous columns
+         double sum = L[i][j];
+         for (int k = i - 1; k >= 0; k--) {
+            sum -= L[i][k] * L[j][k];
+         }
+
+         if (i == j) {
+            // A non-positive diagonal means A is not positive definite; fake it
+            if (sum <= 0.00) {
+               isPos = false;
+               sum = std::fabs(sum) + NEARLY_ZERO;
+            }
+
+            LT[j][i] = std::sqrt(sum);
+         } else {
+            // Off-diagonal entries are scaled by the diagonal
             L[j][i] = sum / LT[i][i];
-         }/* end else() */
-      }/* end for() */
-   }/* end for() */
+         }
+      }
+   }
 
-   //copy diagonal from LT to L
-   for(i = 0; i < size; i++)
-   {
+   // Copy the diagonal from LT to L
+   for (int i = 0; i < size; i++) {
       L[i][i] = LT[i][i];
    }
 
-   //zero the upper triangle
-   for(i = 0; i < size; i++)
-   {
-      for(j = i; j < size; j++)
-      {
-         if(i != j){ L[i][j] = 0.00;}
+   // Zero the upper triangle
+   for (int i = 0; i < size; i++) {
+      for (int j = i + 1; j < size; j++) {
+         L[i][j] = 0.00;
       }
    }
 
-   //fill transpose
-   for(i = 0; i < size; i++)
-   {
-      for(j = 0; j < size; j++)
-      {
+   // Fill the transpose
+   for (int i = 0; i < size; i++) {
+      for (int j = 0; j < size; j++) {
          LT[i][j] = L[j][i];
       }
    }
-   
-   //set error code and return
-   errCode = 0;
-   if(isSym == false){ errCode += 1;}
-   if(isPos == false){ errCode += 2;}
+
+   // Set the error code and return
+   int errCode = 0;
+
+   // Bit 1: the matrix was not symmetric
+   if (!isSym) {
+      errCode += 1;
+   }
+
+   // Bit 2: the matrix was not positive definite
+   if (!isPos) {
+      errCode += 2;
+   }
+
    return errCode;
-}/* end CholeskyDecomp() */
+} /* end CholeskyDecomp() */
 
 /******************************************************************************
 DotProduct()
 
 Compute the dot product of two vectors.
 ******************************************************************************/
-double DotProduct(Ironclad1DArray v1, Ironclad1DArray v2, int size)
-{
-   int i;
-   double sum;
+double DotProduct(Ironclad1DArray v1, Ironclad1DArray v2, int size) {
+   // Accumulate the element-wise products in order
+   double sum = 0.00;
+   for (int i = 0; i < size; i++) {
+      sum += v1[i] * v2[i];
+   }
 
-   sum = 0.00;
-   for(i = 0; i < size; i++){ sum += v1[i]*v2[i];}
    return sum;
-}/* end DotProduct() */
+} /* end DotProduct() */
 
 /******************************************************************************
 CheckOverflow()
 
 Checks to see if a number is too big. If overflow occurs, returns true.
 ******************************************************************************/
-bool CheckOverflow(double num)
-{
-   if((num == 0.00) || (num == 1.00)){return false;}
-   if((num*num) == num) {return true;}
-   if(num != num) {return true;}
-   return false;
-}/* end CheckOverflow() */
-
-/******************************************************************************
-MyTime()
-
-Get the time elapsed (in seconds).
-******************************************************************************/
-unsigned int MyTime(void)
-{
-#ifdef USE_MY_TIME
-   return((unsigned)time(NULL));
-#else
-   return((unsigned)time(NULL));
-#endif
-}/* end MyTime() */
+bool CheckOverflow(double num) {
+   /*
+   NaN and positive infinity indicate overflow. Negative infinity does not:
+   the original test was (num * num == num), which is false for -infinity.
+   */
+   return std::isnan(num) || (num == HUGE_VAL);
+} /* end CheckOverflow() */
 
 /******************************************************************************
 GetElapsedTics()
 
-Get the time elapsed (in clock tics) from the start of the program.
+Get a high-resolution time stamp in seconds. Only differences between two
+calls are meaningful.
 ******************************************************************************/
-double GetElapsedTics(void)
-{
-#ifdef _WIN32
-  long long tics, tics_per_sec;
-  QueryPerformanceCounter((LARGE_INTEGER *)&tics);
-  QueryPerformanceFrequency((LARGE_INTEGER *)&tics_per_sec);
-  return ((double)tics / (double)tics_per_sec);
-#else
-  struct timeval tics;
-  gettimeofday(&tics, NULL);
-  return((double)tics.tv_sec + (double)tics.tv_usec/(double)1000000); 
-#endif
-}/* end GetElapsedTics() */
+double GetElapsedTics(void) {
+   // steady_clock is monotonic, so differences are never negative
+   const auto sinceEpoch = std::chrono::steady_clock::now().time_since_epoch();
+
+   // Convert to a floating point number of seconds
+   return std::chrono::duration<double>(sinceEpoch).count();
+} /* end GetElapsedTics() */
 
 /******************************************************************************
 GetElapsedTime()
 
 Get the time elapsed (in seconds) from the start of the program.
 ******************************************************************************/
-unsigned int GetElapsedTime(void)
-{
-   static unsigned int start = MyTime();
+unsigned int GetElapsedTime(void) {
+   // The start time is recorded on the first call
+   static const unsigned int start = MyTime();
    return (MyTime() - start);
-}/* end GetElapsedTime() */
+} /* end GetElapsedTime() */
 
 /******************************************************************************
 MyRand()
 
-Generates a 32-bit random number by successive calls to rand(), which may be 
+Generates a 32-bit random number by successive calls to rand(), which may be
 limited to a maximum value less than 2^32-1
 ******************************************************************************/
-unsigned int MyRand(void)
-{
-   static bool set_seed = true;
-   static bool check_file = true;
-   static bool use_file = false;
-   unsigned int r;
-   unsigned int t1, t2, t3, t4;
-   int i;
-   char * line;
-   int max_line_size;
-   FILE * pFile;
+unsigned int MyRand(void) {
+   static bool seedSet = false;     // has the seed been applied yet?
+   static bool fileChecked = false; // has OstRandomNumbers.txt been looked for?
+   static bool useFile = false;     // are pre-generated numbers being used?
 
-   //on first call, set the random seed
-   if(set_seed == true)
-   {
-      set_seed = false;
-	   srand(GetRandomSeed());
+   // On the first call, set the random seed
+   if (!seedSet) {
+      seedSet = true;
+      std::srand(GetRandomSeed());
       gRandomIndex = GetRandomSeed();
    }
 
-   //on first call, check for presence of pre-generated random numbers file
-   if(check_file == true)
-   {
-      check_file = false;
+   // On the first call, check for a file of pre-generated random numbers
+   if (!fileChecked) {
+      fileChecked = true;
+      std::ifstream inFile("OstRandomNumbers.txt");
+      if (inFile.is_open()) {
+         useFile = true;
 
-      // size the line buffer
-      max_line_size = GetMaxLineSizeInFile((char *)"OstRandomNumbers.txt");
-      line = new char[max_line_size+1];
-      line[0] = NULLSTR;
+         // The first line holds the number of values in the file
+         std::string line;
+         std::getline(inFile, line);
+         int numRandoms = 0;
+         ParseLeadingInt(line, numRandoms);
+         gRandomNumbers.assign(static_cast<std::size_t>((std::max)(numRandoms, 0)), 0U);
 
-      pFile = fopen("OstRandomNumbers.txt", "r");
-      if(pFile != NULL)
-      {
-         use_file = true;
-         fgets(line, max_line_size, pFile);
-         sscanf(line, "%d", &gNumRandoms);
-         gRandomNumbers = new unsigned int[gNumRandoms];
-         for(i = 0; i < gNumRandoms; i++)
-         {
-            fgets(line, max_line_size, pFile);
-            if(feof(pFile))
-            {
+         // Read one value per line
+         for (unsigned int & value : gRandomNumbers) {
+            std::getline(inFile, line);
+
+            // As before, a final line without a newline is not used
+            if (inFile.eof()) {
                break;
             }
-            sscanf(line, "%d", &(gRandomNumbers[i]));
+
+            // Store the value; an unreadable line leaves it as zero
+            int parsed = 0;
+            if (ParseLeadingInt(line, parsed)) {
+               value = static_cast<unsigned int>(parsed);
+            }
          }
-         fclose(pFile);
-      }/* end if() */
-      delete [] line;
-   }/* end if() */
-
-   //normal operation --- use library call
-   if(use_file == false)
-   {
-      if(RAND_MAX >= MY_RAND_MAX) return rand();
-
-      t1 = (rand() & 0x0000007F) << 24;
-      t2 = (rand() & 0x000000FF) << 16;
-      t3 = (rand() & 0x000000FF) << 8;
-      t4 = (rand() & 0x000000FF);
-      r = (t1 | t2 | t3 | t4);
+      }
    }
-   //special operations (e.g. testing mode) --- use pre-generated randoms
-   else
-   {
-      r = gRandomNumbers[gRandomIndex];
-      gRandomIndex = ((gRandomIndex + 1) % gNumRandoms);
+
+   // Special operation (e.g. testing mode): use the pre-generated values
+   if (useFile && (!gRandomNumbers.empty())) {
+      const std::size_t count = gRandomNumbers.size();
+
+      // The index is kept in range, even when it starts at the seed value
+      const unsigned int r = gRandomNumbers[gRandomIndex % count];
+      gRandomIndex = static_cast<unsigned int>((gRandomIndex + 1) % count);
+      return r;
    }
-   return r;   
-}/* end MyRand() */
+
+   // Normal operation: rand() may already cover the full 31-bit range
+   if (RAND_MAX >= MY_RAND_MAX) {
+      return static_cast<unsigned int>(std::rand());
+   }
+
+   // Otherwise build a 31-bit value from four rand() calls (kept in this order)
+   const unsigned int t1 = (static_cast<unsigned int>(std::rand()) & 0x0000007F) << 24;
+   const unsigned int t2 = (static_cast<unsigned int>(std::rand()) & 0x000000FF) << 16;
+   const unsigned int t3 = (static_cast<unsigned int>(std::rand()) & 0x000000FF) << 8;
+   const unsigned int t4 = (static_cast<unsigned int>(std::rand()) & 0x000000FF);
+   return (t1 | t2 | t3 | t4);
+} /* end MyRand() */
 
 /******************************************************************************
 MyRandCleanup()
 
 Free up the list of pre-generated random numbers.
 ******************************************************************************/
-void MyRandCleanup(void)
-{
-   if(gRandomNumbers != NULL)
-   {
-      delete [] gRandomNumbers;
-      gNumRandoms = 0;
+void MyRandCleanup(void) {
+   // Release the list and reset the read position
+   if (!gRandomNumbers.empty()) {
+      std::vector<unsigned int>().swap(gRandomNumbers);
       gRandomIndex = 0;
    }
-}/* end MyRandCleanup() */
+} /* end MyRandCleanup() */
 
 /**********************************************************************
 MyGaussRand()
 
-Returns a random number sampled from a normal distribution with 
+Returns a random number sampled from a normal distribution with
 mean of m and a standard deviation of s.
 **********************************************************************/
-double MyGaussRand(double m, double s)
-{
-   double p = UniformRandom(); //probability
-   double r = StdNormInvCDF(p); //random number of std. dev. from mean
-   return (m + r*s);
-}/* end MyGaussRand() */
+double MyGaussRand(double m, double s) {
+   // Draw a probability, then convert it to a number of standard deviations
+   const double p = UniformRandom();
+   const double r = StdNormInvCDF(p);
+
+   // Scale and shift to the requested distribution
+   return (m + r * s);
+} /* end MyGaussRand() */
 
 /**********************************************************************
 		UniformRandom
@@ -2242,69 +2151,58 @@ double MyGaussRand(double m, double s)
 	return uniformly distributed random number between 0 and 1
 	coded by James Craig
 **********************************************************************/
-double UniformRandom(void)
-{
-	return (double)(MyRand()) / (double)(MY_RAND_MAX);
-}
+double UniformRandom(void) {
+   // Scale the 31-bit random integer into the range [0, 1]
+   return static_cast<double>(MyRand()) / static_cast<double>(MY_RAND_MAX);
+} /* end UniformRandom() */
+
 /**********************************************************************
 		GaussRandom
 -----------------------------------------------------------------------
-	returns a standard Gaussian random number 
+	returns a standard Gaussian random number
 	based upon the well-known Marsagalia-Bray Algorithm
 	coded by James Craig
 **********************************************************************/
-double GaussRandom(void)
-{
-	double  ranval,zvalue;
-	double  Work3,Work2,Work1;
+double GaussRandom(void) {
+   double work1 = 0.0;
+   double work2 = 0.0;
+   double work3 = 2.0;
 
-	Work3=2.0; 
-	while ((Work3>=1.0) || (Work3==0.0))
-	{
-		ranval=UniformRandom(); 
-		Work1 = 2.0 * ranval - 1.0;
-		ranval=UniformRandom(); 
-		Work2 = 2.0 * ranval - 1.0;
-		Work3 = Work1 * Work1 + Work2 * Work2;
-	}
-	Work3 = pow((-2.0*log(Work3))/Work3,0.5);  // natural log
-	// pick one of two deviates at random: (don't worry about trying to use both)
-	ranval=UniformRandom(); 
+   // Pick random points in the unit square until one falls inside the unit circle
+   while ((work3 >= 1.0) || (work3 == 0.0)) {
+      work1 = 2.0 * UniformRandom() - 1.0;
+      work2 = 2.0 * UniformRandom() - 1.0;
+      work3 = work1 * work1 + work2 * work2;
+   }
 
-	if (ranval<0.5) {zvalue = Work1 * Work3;}
-	else            {zvalue = Work2 * Work3;}
+   // Polar transform (std::pow is kept rather than sqrt so results are unchanged)
+   work3 = std::pow((-2.0 * std::log(work3)) / work3, 0.5);
 
-	return zvalue;
-}
+   // Pick one of the two deviates at random (don't worry about using both)
+   if (UniformRandom() < 0.5) {
+      return work1 * work3;
+   }
+
+   return work2 * work3;
+} /* end GaussRandom() */
+
 /******************************************************************************
-MyTempName()
+MyMin() / MyMax() / iMax()
 
-Generates a temporary file name
+Minimum and maximum helpers. These keep their own comparisons (rather than
+std::min / std::max) because the argument returned when a value is NaN differs.
 ******************************************************************************/
-char * MyTempName(UnmoveableString pStr)
-{
-   static int count = 0;
-   int id;
-
-   MPI_Comm_rank(MPI_COMM_WORLD, &id); 
-
-   sprintf(pStr, "OstTemp_%02d_%02d.txt", id, count++);
-
-   return pStr;
-}/* end MyTempName() */
-
-double MyMin(double a, double b)
-{
+double MyMin(double a, double b) {
    return (a < b ? a : b);
-}
-double MyMax(double a, double b)
-{
+} /* end MyMin() */
+
+double MyMax(double a, double b) {
    return (a > b ? a : b);
-}
-int		 iMax(const int a,const int b)      
-{
-	return (a > b ? a : b);
-}
+} /* end MyMax() */
+
+int iMax(const int a, const int b) {
+   return (a > b ? a : b);
+} /* end iMax() */
 
 /******************************************************************************
 GetPreciseValAsStr()
@@ -2312,129 +2210,51 @@ GetPreciseValAsStr()
 Write a number (x) to the specified string (valStr) using the requested number
 of digits of precision.
 ******************************************************************************/
-void GetPreciseValAsStr(UnmoveableString pOut, double x)
-{
+void GetPreciseValAsStr(UnmoveableString pOut, double x) {
+   // Precision outside the supported range of 1 to 32 digits falls back to 6
    int precision = GetNumDigitsOfPrecision();
-
-   switch(precision)
-   {
-      case (1) : sprintf(pOut, "%.1E", x); break;
-      case (2) : sprintf(pOut, "%.2E", x); break;
-      case (3) : sprintf(pOut, "%.3E", x); break;
-      case (4) : sprintf(pOut, "%.4E", x); break;
-      case (5) : sprintf(pOut, "%.5E", x); break;
-      case (6) : sprintf(pOut, "%.6E", x); break;
-      case (7) : sprintf(pOut, "%.7E", x); break;
-      case (8) : sprintf(pOut, "%.8E", x); break;
-      case (9) : sprintf(pOut, "%.9E", x); break;
-      case (10) : sprintf(pOut, "%.10E", x); break;
-      case (11) : sprintf(pOut, "%.11E", x); break;
-      case (12) : sprintf(pOut, "%.12E", x); break;
-      case (13) : sprintf(pOut, "%.13E", x); break;
-      case (14) : sprintf(pOut, "%.14E", x); break;
-      case (15) : sprintf(pOut, "%.15E", x); break;
-      case (16) : sprintf(pOut, "%.16E", x); break;
-      case (17) : sprintf(pOut, "%.17E", x); break;
-      case (18) : sprintf(pOut, "%.18E", x); break;
-      case (19) : sprintf(pOut, "%.19E", x); break;
-      case (20) : sprintf(pOut, "%.20E", x); break;
-      case (21) : sprintf(pOut, "%.21E", x); break;
-      case (22) : sprintf(pOut, "%.22E", x); break;
-      case (23) : sprintf(pOut, "%.23E", x); break;
-      case (24) : sprintf(pOut, "%.24E", x); break;
-      case (25) : sprintf(pOut, "%.25E", x); break;
-      case (26) : sprintf(pOut, "%.26E", x); break;
-      case (27) : sprintf(pOut, "%.27E", x); break;
-      case (28) : sprintf(pOut, "%.28E", x); break;
-      case (29) : sprintf(pOut, "%.29E", x); break;
-      case (30) : sprintf(pOut, "%.30E", x); break;
-      case (31) : sprintf(pOut, "%.31E", x); break;
-      case (32) : sprintf(pOut, "%.32E", x); break;
-      default  : sprintf(pOut, "%.6E", x); break;        
+   if ((precision < 1) || (precision > 32)) {
+      precision = 6;
    }
-}/* end GetPreciseValAsStr() */
 
-/******************************************************************************
-SampleWithReplacement()
+   // printf-style formatting is used so the text is identical to before
+   std::array<char, 64> buffer{};
+   std::snprintf(buffer.data(), buffer.size(), "%.*E", precision, x);
 
-Sample from a range of integer values with replcament.
-******************************************************************************/
-int SampleWithReplacement(int opFlag, int range)
-{
-   int val, r;
-   static int * pDeck = NULL; //the 'deck' that is to be sampled
-   static int size = 0; //size of the deck
-
-   if(opFlag == -1) //initialize
-   {
-      delete [] pDeck;
-      size = range;
-      pDeck = new int[range];
-      for(int i = 0; i < range; i++) pDeck[i] = i;
-      return 0;
-   }
-   else if(opFlag == -2) //re-initialize
-   {
-      size = range;
-      for(int i = 0; i < range; i++) pDeck[i] = i;
-      return 0;
-   }
-   else if(opFlag == -3) //free up memory
-   {
-      delete [] pDeck;
-      pDeck = NULL;
-      size = 0;
-      return 0;
-   }
-   else //sample with replacement
-   {
-      r = MyRand()%size;
-      val = pDeck[r];
-      size--;
-      pDeck[r] = pDeck[size];
-      pDeck[size] = val;
-
-      //FILE * pWgt = fopen("SampleWithReplacement.txt", "a");
-      //fprintf(pWgt, "Sampled Value = %d\n", val);
-      //fclose(pWgt);
-      
-      return val;
-   }
-}/* end SampleWithReplacement() */
+   // Copy the formatted number into the caller's buffer
+   WriteToCallerBuffer(pOut, buffer.data());
+} /* end GetPreciseValAsStr() */
 
 /******************************************************************************
 ExecuteCommandLine()
 
 Execute the the given command line.
 ******************************************************************************/
-void ExecuteCommandLine(IroncladString cmd, bool isRead, IroncladString fileName, IroncladString paramName)
-{
-   char psBuffer[DEF_STR_SZ];
-	char output[DEF_STR_SZ];
-   FILE * pPipe;
+void ExecuteCommandLine(IroncladString cmd, bool isRead, IroncladString fileName, IroncladString paramName) {
+   // Run the command with its standard output connected to a pipe
+   PipePtr pPipe = OpenCommandPipe(cmd);
+   if (!pPipe) {
+      return;
+   }
 
-   #ifdef _WIN32
-      pPipe = _popen(cmd, "rt");
-	   if (isRead)
-	   {
-		   while(!feof(pPipe))
-		   {
-			   if(fgets(psBuffer, DEF_STR_SZ, pPipe) != NULL)
-			   {
-				   strcpy(output, paramName);
-				   strcat(output, " ");
-				   strcat(output, psBuffer);
-				   FILE * pFile;
-				   pFile = fopen(fileName, "a");
-				   fprintf(pFile, output);
-				   fclose(pFile);
-			   }
-		   }
-	   }
-	   _pclose(pPipe);
-   #else
-      system(cmd);
-   #endif
+   /*
+   Always read all of the output, so the command can never stall on a full
+   pipe. When isRead is true the output is saved; otherwise it is discarded.
+   */
+   std::array<char, DEF_STR_SZ> buffer{};
+   std::ofstream outFile;
+   // Read the output in chunks of up to DEF_STR_SZ - 1 characters, as before
+   while (std::fgets(buffer.data(), DEF_STR_SZ, pPipe.get()) != nullptr) {
+      if (!isRead) {
+         continue;
+      }
 
-}/* end ExecuteCommandLine() */
+      // Open the output file for appending on the first chunk only
+      if (!outFile.is_open()) {
+         outFile.open(fileName, std::ios::app);
+      }
 
+      // Write "paramName <output>" to the file
+      outFile << paramName << ' ' << buffer.data();
+   }
+} /* end ExecuteCommandLine() */
