@@ -993,15 +993,17 @@ void GeneticAlgorithm::Optimize(void) {
         // Compute the best and averages
         GetBestSingleObjective(objectives, m_BestObjectiveIteration, m_BestObjectiveIndexIteration);
         double meanObjective = CalcMeanFitness(objectives);
-        double medianOBjective = CalcMedianFitness(objectives);
-        m_CurStop = fabs((medianOBjective - m_BestObjectiveIteration) / medianOBjective);
+        double medianObjective = CalcMedianFitness(objectives);
 
         // Set the best alternative from the index
         if (m_BestAlternative.empty() || m_BestObjectiveIteration < m_BestObjective) {
             m_BestObjective = m_BestObjectiveIteration;
             m_BestAlternative = samples[m_BestObjectiveIndexIteration];
         }
-       
+
+        // Compute the convergence value. This follows the best update so that it compares against the current best objective.
+        m_CurStop = CalculateConvergence(medianObjective);
+
         // Log the iteration
         // Set the values into the pointer groups
         for (int entryParam = 0; entryParam < m_pParamGroup->GetNumParams(); entryParam++) {

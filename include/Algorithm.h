@@ -108,6 +108,9 @@ public:
     std::vector<int> AdjustSecondaryCounts(std::vector<std::vector<std::vector<double>>> previousSolves);     // Returns a vector for the solves per worker
     void UpdateCache(std::vector<std::vector<std::vector<double>>> previousSolves);         // Updates solve cache information to prevent additional solves
 
+    // Shared math functions across algorithm implmentations
+    double CalculateConvergence(double median);                                     // Provides a standard function for calculating population convergence
+
 private:
     // Working directory information
     char pDirName[DEF_STR_SZ];                                                      // Working directory for the analysis
@@ -179,6 +182,7 @@ private:
     void SendWorkerParameters(int workerRank, int alternativeIndex, std::vector<double> parameters);
 
     void ReceiveWorkerPreserveBest(void);    
+
 
 protected:
     // Set the default groups for the class
