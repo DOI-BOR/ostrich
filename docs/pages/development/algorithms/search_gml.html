@@ -117,7 +117,7 @@
 									<p align="left">Initial Publication:</p>
 									<time class="time" datetime="2015-11-01">April 11, 2021</time>
 									<p align="left">Modified:</p>
-									<time class="time" datetime="2015-11-01">April 11, 2021</time>
+									<time class="time" datetime="2015-11-01">December 1, 2026</time>
 								</div>
 							</header>
 							<p align="justify">
@@ -141,12 +141,13 @@ EndLevMarAlg
 							Where BeginLevMarAlg and EndLevMarAlg are parsing tags that wrap the following set of algorithm configuration variables:
 						</p>
 						<ul align="justify">
-							<li><b>DerivativeType:</b> The finite-difference scheme used to estimate the Jacobian. Supported values are “FirstForward”, “FirstBackward”, and “FirstCental”
-							(central difference; note that this value must be spelled “FirstCental”, not “FirstCentral”, to be recognized). The default is “FirstForward”.</li>
+							<li><b>DerivativeType:</b> The finite-difference scheme used to estimate the Jacobian. Supported values are “FirstForward”, “FirstBackward”, and “FirstCentral”
+							The default is “FirstForward”.</li>
 							<li><b>StepSize:</b> The finite-difference step used when perturbing each parameter to estimate the Jacobian, expressed as a fraction of the parameter’s
 							current value. The perturbed value is clamped to the parameter’s lower/upper bound, so a very large step size simply evaluates the Jacobian at the bound.
 							This value is also scaled down (by StepScale) as the solution converges. There is no practical built-in default (the coded default is
-							effectively infinite) so this value should be specified by the user.</li>
+							effectively infinite) so this value should be specified by the user. For example, 1 is total current value of the parameter and 0.01 is equivalent to
+							1% of the parameter value.</li>
 							<li><b>StepScale:</b> The factor by which StepSize is divided once the convergence criteria for an iteration (see ConvergenceTolerance) have been met.
 							The default is 2.</li>
 							<li><b>StepTolerance:</b> A parameter is excluded from the Jacobian/line-search for an iteration if perturbing it (per StepSize) would change it by less than
