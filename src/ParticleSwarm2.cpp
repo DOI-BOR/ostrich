@@ -418,7 +418,7 @@ void ParticleSwarm::Optimize(void) {
 
     // Compute the swarm's best and set it as the running best, if it is an improvement
     GetBestSingleObjective(objectives, m_BestObjectiveIteration, m_BestObjectiveIndexIteration);
-    if (m_BestObjectiveIteration < m_BestObjective) {
+    if (m_BestAlternative.empty() || m_BestObjectiveIteration < m_BestObjective) {
         m_BestObjective = m_BestObjectiveIteration;
         m_BestAlternative = m_Positions[m_BestObjectiveIndexIteration];
     }
