@@ -131,8 +131,6 @@ class PADDS : public Algorithm {
         const char* GetSelectionMetricString(void);                         // Function to get the description of the selection metric
 };
 
-extern "C" {
 void PADDS_Program(int argC, StringType argV[]);
-}
 
 #endif /* PADDS_ALGORITHM_H */

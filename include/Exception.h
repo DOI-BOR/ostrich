@@ -101,49 +101,49 @@ typedef enum ERROR_CODE_TYPE
 /* NUM_ERRORS is used to size ErrorMap defined in Exception.cpp */
 #define NUM_ERRORS (29) 
 
-/* 
-These c-style routines allow access to the unique instance of the 
+/*
+These free functions allow access to the unique instance of the
 error structure defined in Exception.cpp.
 */
-extern "C" 
-{
-   double TelescopicCorrection(double xmin, double xmax, double xbest, double a, double xnew);
-   bool IsQuit(void);
-   void InitErrors(void);
-   void ReportErrors(void);   
-   ErrorCodeType GetErrorCode(void);
-   void SetErrorFile(IroncladString filename);
-   void LogError(ErrorCodeType err, IroncladString msg);
-   void FileOpenFailure(IroncladString routine, IroncladString file);
-   void EndOfFileFailure(IroncladString routine, IroncladString file);
-   void MissingTokenFailure(IroncladString token, IroncladString file);
-   void ExitProgram(int code);
+double TelescopicCorrection(double xmin, double xmax, double xbest, double a, double xnew);
+bool IsQuit();
+void InitErrors();
+void ReportErrors();
+ErrorCodeType GetErrorCode();
+void SetErrorFile(IroncladString filename);
+void LogError(ErrorCodeType err, IroncladString msg);
+void FileOpenFailure(IroncladString routine, IroncladString file);
+void EndOfFileFailure(IroncladString routine, IroncladString file);
+void MissingTokenFailure(IroncladString token, IroncladString file);
+void ExitProgram(int code);
 
-   void RegisterModelPtr(ModelABC * pModel);
-   void RegisterAlgPtr(AlgorithmABC * pAlg);
-   void RegisterStatsPtr(StatsClass * pStats);
+void RegisterModelPtr(ModelABC * pModel);
+void RegisterAlgPtr(AlgorithmABC * pAlg);
+void RegisterStatsPtr(StatsClass * pStats);
 
-   int GetNumDigitsOfPrecision(void);
-   ParameterABC * GetParameterByName(IroncladString pName);
-   TiedParamABC * GetTiedParameterByName(IroncladString pName);
-   ConstraintABC * GetConstraintByName(IroncladString pName);
-   IroncladString GetParameterName(int idx);
-   IroncladString GetParameterValStr(int idx, double val);
-   FilePair * GetFilePairs(void);
-   #define MEM_CHECK(a) MemCheck((void *)(a), __LINE__, __FILE__);
+int GetNumDigitsOfPrecision();
+ParameterABC * GetParameterByName(IroncladString pName);
+TiedParamABC * GetTiedParameterByName(IroncladString pName);
+ConstraintABC * GetConstraintByName(IroncladString pName);
+IroncladString GetParameterName(int idx);
+IroncladString GetParameterValStr(int idx, double val);
+FilePair * GetFilePairs();
 
-   void MemCheck(void * pMem, int line, const char * file);
-   double RunModel(void);
-   void SaveModel(int id);
-   void WriteIterationResiduals(void);
-   void SetIterationResidualsPrefix(char * sPrefix, int iPrefix);
+void MemCheck(void * pMem, int line, const char * file);
 
-   void SetObjFuncThreshold(double threshold);
-   double GetObjFuncThreshold(void);
+/* MEM_CHECK stays a macro so that __LINE__ and __FILE__ name the caller's location */
+#define MEM_CHECK(a) MemCheck((void *)(a), __LINE__, __FILE__);
 
-   void SetTrialNumber(int trial_number);
-   int GetTrialNumber(void);
-}
+double RunModel();
+void SaveModel(int id);
+void WriteIterationResiduals();
+void SetIterationResidualsPrefix(char * sPrefix, int iPrefix);
+
+void SetObjFuncThreshold(double threshold);
+double GetObjFuncThreshold();
+
+void SetTrialNumber(int trial_number);
+int GetTrialNumber();
 
 #endif /* MY_EXCEPTION_H */
 

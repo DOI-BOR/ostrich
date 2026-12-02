@@ -245,11 +245,9 @@ class StatsClass
       int m_StatsCount;
 }; /* end class StatsClass */
 
-extern "C" {
 void STATS_Program(int argc, StringType argv[]);
 void Jacobian_Program(int argc, StringType argv[]);
 void EVAL_Program(int argc, StringType argv[]);
 int ResumeEvaluations(ModelABC * pModel, int id, int nprocs, double * pList);
-}
 #endif /* STATS_CLASS_H */
 

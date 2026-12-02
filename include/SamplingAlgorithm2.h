@@ -73,8 +73,6 @@ class SamplingAlgorithm : public Algorithm {
 
 };
 
-extern "C" {
 void SMP_Program(int argC, StringType argV[]);
-}
 
 #endif

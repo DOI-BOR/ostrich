@@ -35,8 +35,8 @@ class DatabaseABC;
 class ParameterWorker;
 class FilePair;
 class FilePipe;
-struct AUG_VERT_LIST_STRUCT;
-struct AUG_CIRCLE_STRUCT;
+struct AugVertexList;
+struct AugCircle;
 
 /******************************************************************************
 class ParameterGroup

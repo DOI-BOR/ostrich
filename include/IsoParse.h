@@ -31,33 +31,30 @@ class ObservationGroup;
 #define ISO_PSOMDL_FILE "OstModelPSO"
 #define ISO_OUT_FILE  "IsothermOut.txt"
 
-extern "C" {
-
 #ifdef ISOFIT_BUILD
-   int Ostrich(int argc, StringType argv[]);
+int Ostrich(int argc, StringType argv[]);
 #endif
 
-typedef enum ISOFIT_SOLVER_ENUM
-{
+// solver used to fit the isotherm
+enum IsoFitSolverType {
    ISOTHERM_METHOD    = 0,
    OREAR_METHOD       = 1,
    MCCAMMON_METHOD    = 2,
    KINNIBURGH_METHOD  = 3,
    TOTAL_ERROR_METHOD = 4,
    ADV_KINNIBURGH_METHOD =5
-}IsoFitSolverType;
+};
 
-typedef struct ISO_PARAM_LIST
-{
+// linked list of isotherm parameters and their transformations
+struct IsoParamList {
    char name[20], txin[10], txost[10], txout[10];
    double init, upr, lwr, step;
-   struct ISO_PARAM_LIST * pNxt;
-}IsoParamList;
+   IsoParamList * pNxt;
+};
 
 //a structure that stores all kinds of data that is read from the
 //IsoFit input file and passed around to various subroutines
-typedef struct ISO_GLOB_STRUCT
-{
+struct IsoGlobStruct {
    bool bLumpedQ0;
    bool bFitAll;
    bool bHoldObs;
@@ -78,7 +75,7 @@ typedef struct ISO_GLOB_STRUCT
    double * expA; //experimental constants
    double * expB; //experimental constants
    double * expD; //experimental constants
-}IsoGlobStruct;
+};
 
 int  ISO_GetFileSize(const char * file);
 void ISO_FileToStr(const char * file, char * pStr, int size);
@@ -95,15 +92,14 @@ void ISO_CreateParamList(IsoParamList * pList, IsoGlobStruct * pArgs);
 void ISO_RefreshParamList(IsoParamList * pList);
 void ISO_DestroyIsoParamList(IsoParamList * pList);
 int Isotherm(bool bSave);
-int Orear(void);
+int Orear();
 int McCammon(bool bSave);
 int Kinniburgh(bool bSave);
-int AdvancedKinniburgh(void);
-char * ISO_GetRangesSection(void);
+int AdvancedKinniburgh();
+char * ISO_GetRangesSection();
 void ISO_GetSwarmParams(char * pStr, IsoGlobStruct * pArgs);
 IsoFitSolverType ISO_GetMethod(char * pStr);
 void ISO_GetSolutionSettings(char * pStr, IsoGlobStruct * pArgs);
-}
 
 void DisklessIsotherm(ParameterGroup * pgroup, ObservationGroup * ogroup);
 void DisklessMcCammon(ParameterGroup * pgroup, ObservationGroup * ogroup);

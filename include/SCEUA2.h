@@ -217,8 +217,6 @@ class SCEUA : public Algorithm {
         double m_PctComplete = 0.00;                                        // Percentage of the budget that has been used
 }; /* end class SCEUA */
 
-extern "C" {
 void SCEUA_Program(int argC, StringType argV[]);
-}
 
 #endif /* SCEUA_H */

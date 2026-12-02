@@ -66,8 +66,6 @@ class DiscreteDDSAlgorithm : public Algorithm {
         std::vector<double> ApplyParameterGroup(std::vector<double> parameters); // Function to return a parameter set as stored by the parameter group
 };
 
-extern "C" {
 void DiscreteDDS_Program(int argC, StringType argV[]);
-}
 
 #endif /* DDDS_ALGORITHM_H */

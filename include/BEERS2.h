@@ -81,8 +81,6 @@ class BEERS : public Algorithm {
         void WriteArchive(void);                                            // Writes the archive to OstArchive.txt
 };
 
-extern "C" {
 void BEERS_Program(int argC, StringType argV[]);
-}
 
 #endif /* BEERS_H */

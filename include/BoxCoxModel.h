@@ -16,9 +16,7 @@ Version History
 #define BOX_IN_FILE   "BoxCoxIn.txt"
 #define BOX_OUT_FILE  "BoxCoxOut.txt"
 
-extern "C" {
-	int BoxCoxModel(void);
-	double ExtractBoxCoxValue(void);
-}
+int BoxCoxModel();
+double ExtractBoxCoxValue();
 
 #endif /* BOX_COX_MODEL_H */

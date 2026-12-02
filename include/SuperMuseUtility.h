@@ -17,16 +17,14 @@ Version History
 class SuperMUSE;
 class ModelABC;
 
-extern "C" {
-bool IsSuperMUSE(void);
-void EnableSuperMUSE(void);
-void DisableSuperMUSE(void);
+bool IsSuperMUSE();
+void EnableSuperMUSE();
+void DisableSuperMUSE();
 SuperMUSE * GetSuperMusePtr();
 void InitSuperMUSE(FILE * pFile, ModelABC * pModel);
-void DestroySuperMUSE(void);
+void DestroySuperMUSE();
 void WriteSuperMuseSetupToFile(FILE * pFile);
-void CleanSuperMUSE(void);
-}
+void CleanSuperMUSE();
 
 #endif /* SUPER_MUSE_UTILITY_H */
 

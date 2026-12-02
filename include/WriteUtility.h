@@ -25,7 +25,6 @@ class ModelABC;
 class AlgorithmABC;
 class AlgorithmABC2;
 
-extern "C" {
 void WritePreciseNumber(FILE * pOut, double x);
 void WriteDisclaimer(FILE * pFile);
 void WriteSetup(ModelABC * pModel, const char * algStr);
@@ -52,28 +51,28 @@ void WriteOptimalToFileWithGroup(FILE* pFile, ParameterGroup *paramGroup, double
 void WriteAlgMetrics(AlgorithmABC * pAlg);
 void WriteMelt(int count, int max, char c);
 
-#define WRITE_BRENT  (0)
-#define WRITE_GSECT (-1)
-#define WRITE_SWTCH (-2)
-#define WRITE_ENDED (-3)
-#define WRITE_GA    (-4)
-#define WRITE_PSO   (-5)
-#define WRITE_SA    (-6)
-#define WRITE_LEV   (-7)
-#define WRITE_GRID  (-8)
-#define WRITE_BIS   (-9)
-#define WRITE_SMP   (-10)
-#define WRITE_DDS   (-11)
-#define WRITE_LHS   (-12)
-#define WRITE_USR   (-13)
-#define WRITE_JAC   (-14)
-#define WRITE_SCE   (-15)
-#define WRITE_GLUE  (-16)
+// codes passed to WriteInnerEval() to identify the stage or algorithm
+inline constexpr int WRITE_BRENT =   0;
+inline constexpr int WRITE_GSECT =  -1;
+inline constexpr int WRITE_SWTCH =  -2;
+inline constexpr int WRITE_ENDED =  -3;
+inline constexpr int WRITE_GA    =  -4;
+inline constexpr int WRITE_PSO   =  -5;
+inline constexpr int WRITE_SA    =  -6;
+inline constexpr int WRITE_LEV   =  -7;
+inline constexpr int WRITE_GRID  =  -8;
+inline constexpr int WRITE_BIS   =  -9;
+inline constexpr int WRITE_SMP   = -10;
+inline constexpr int WRITE_DDS   = -11;
+inline constexpr int WRITE_LHS   = -12;
+inline constexpr int WRITE_USR   = -13;
+inline constexpr int WRITE_JAC   = -14;
+inline constexpr int WRITE_SCE   = -15;
+inline constexpr int WRITE_GLUE  = -16;
 
 void Write1dSearch(int count, int max);
 void WriteInnerEval(int count, int max, char c);
 
 void WriteGrid(GridStruct * pGrid, int size);
-}
 #endif /* WRITE_UTILITY_H */
 

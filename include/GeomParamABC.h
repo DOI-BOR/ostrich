@@ -38,9 +38,9 @@ Version History
 #include "MyHeaderInc.h"
 
 //forward decs
-struct AUG_VERT_LIST_STRUCT;
-struct VERTEX_LIST_STRUCT;
-struct AUG_CIRCLE_STRUCT;
+struct AugVertexList;
+struct VertexList;
+struct AugCircle;
 
 #define MY_POLYGON_TYPE (0)
 #define MY_LINE_TYPE (1)
@@ -63,9 +63,9 @@ class GeomParamABC
       virtual void   GetValAsStr(UnmoveableString valStr) = 0;
       virtual void   Write(FILE * pFile, int type) = 0;
       virtual UnchangeableString GetName(void) = 0;      
-	  virtual void InsertVertex(struct AUG_VERT_LIST_STRUCT * pNew) = 0;
-	  virtual struct VERTEX_LIST_STRUCT * FixVertex(Segment2D * pSeg) = 0;
-	  virtual struct VERTEX_LIST_STRUCT * GetVertexList(int * type) = 0;
+	  virtual void InsertVertex(AugVertexList * pNew) = 0;
+	  virtual VertexList * FixVertex(Segment2D * pSeg) = 0;
+	  virtual VertexList * GetVertexList(int * type) = 0;
 }; /* end class GeomParamABC */
 
 /******************************************************************************
@@ -89,15 +89,15 @@ class GeomParamLine3 : public GeomParamABC
       void   GetValAsStr(UnmoveableString valStr);
       void   Write(FILE * pFile, int type);      
       UnchangeableString GetName(void){ return m_pName;}
-	  void InsertVertex(struct AUG_VERT_LIST_STRUCT * pNew);
-      struct VERTEX_LIST_STRUCT * GetVertexList(int * type){ *type = MY_LINE_TYPE; return m_pFixed;}
+	  void InsertVertex(AugVertexList * pNew);
+      VertexList * GetVertexList(int * type){ *type = MY_LINE_TYPE; return m_pFixed;}
 
    private:
-      struct VERTEX_LIST_STRUCT * FixVertex(Segment2D * pSeg);
+      VertexList * FixVertex(Segment2D * pSeg);
 
       StringType m_pName;
-      struct AUG_VERT_LIST_STRUCT * m_pInit;
-      struct VERTEX_LIST_STRUCT * m_pFixed;
+      AugVertexList * m_pInit;
+      VertexList * m_pFixed;
 }; /* end class GeomParamLine3 */
 
 /******************************************************************************
@@ -121,15 +121,15 @@ class GeomParamPoly3 : public GeomParamABC
       void   GetValAsStr(UnmoveableString valStr);
       void   Write(FILE * pFile, int type);
       UnchangeableString GetName(void){ return m_pName;}
-	  void InsertVertex(struct AUG_VERT_LIST_STRUCT * pNew);
-      struct VERTEX_LIST_STRUCT * GetVertexList(int * type){ *type = MY_POLYGON_TYPE; return m_pFixed;}
+	  void InsertVertex(AugVertexList * pNew);
+      VertexList * GetVertexList(int * type){ *type = MY_POLYGON_TYPE; return m_pFixed;}
 
    private:
-      struct VERTEX_LIST_STRUCT * FixVertex(Segment2D * pSeg);
+      VertexList * FixVertex(Segment2D * pSeg);
 
       StringType m_pName;
-      struct AUG_VERT_LIST_STRUCT * m_pInit;
-      struct VERTEX_LIST_STRUCT * m_pFixed;
+      AugVertexList * m_pInit;
+      VertexList * m_pFixed;
 }; /* end class GeomParamPoly3 */
 
 /******************************************************************************
@@ -152,14 +152,14 @@ class GeomParamPoly2 : public GeomParamABC
       void   GetValAsStr(UnmoveableString valStr);
       void   Write(FILE * pFile, int type);
       UnchangeableString GetName(void){ return m_pName;}
-	  void InsertVertex(struct AUG_VERT_LIST_STRUCT * pNew);
-      struct VERTEX_LIST_STRUCT * GetVertexList(int * type){ *type = MY_POLYGON_TYPE; return m_pFixed;}
+	  void InsertVertex(AugVertexList * pNew);
+      VertexList * GetVertexList(int * type){ *type = MY_POLYGON_TYPE; return m_pFixed;}
 
    private:
-      struct VERTEX_LIST_STRUCT * FixVertex(Segment2D * pSeg);
+      VertexList * FixVertex(Segment2D * pSeg);
       StringType m_pName;
-      struct AUG_VERT_LIST_STRUCT * m_pInit;
-      struct VERTEX_LIST_STRUCT * m_pFixed;
+      AugVertexList * m_pInit;
+      VertexList * m_pFixed;
 }; /* end class GeomParamPoly2 */
 
 /******************************************************************************
@@ -172,7 +172,7 @@ class GeomParamCirc4 : public GeomParamABC
 {
    public:      
       GeomParamCirc4(void);
-      GeomParamCirc4(IroncladString name, struct AUG_CIRCLE_STRUCT  * pData);
+      GeomParamCirc4(IroncladString name, AugCircle  * pData);
       ~GeomParamCirc4(void){ DBG_PRINT("GeomParamCirc4::DTOR"); Destroy(); }
       void Destroy(void);
 
@@ -183,13 +183,13 @@ class GeomParamCirc4 : public GeomParamABC
       void   GetValAsStr(UnmoveableString valStr);
       void   Write(FILE * pFile, int type);
       UnchangeableString GetName(void){ return m_pName;}
-	  void InsertVertex(struct AUG_VERT_LIST_STRUCT * pNew){ return; }
-      struct VERTEX_LIST_STRUCT * GetVertexList(int * type);
+	  void InsertVertex(AugVertexList * pNew){ return; }
+      VertexList * GetVertexList(int * type);
 
    private:
-      struct VERTEX_LIST_STRUCT * FixVertex(Segment2D * pSeg);
+      VertexList * FixVertex(Segment2D * pSeg);
       StringType m_pName;
-      struct AUG_CIRCLE_STRUCT   * m_pInit;
+      AugCircle   * m_pInit;
       Circle2D   m_Fixed;
       double     m_Zcur;
 }; /* end class GeomParamCirc4 */

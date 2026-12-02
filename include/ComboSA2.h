@@ -87,8 +87,6 @@ class ComboSA : public Algorithm {
 
 };
 
-extern "C" {
 void CSA_Program(int argC, StringType argV[]);
-}
 
 #endif

@@ -100,8 +100,6 @@ class VandSA : public Algorithm {
 
 };
 
-extern "C" {
 void VSA_Program(int argC, StringType argV[]);
-}
 
 #endif
