@@ -9,16 +9,14 @@ best solution (cognitive behavior) along with the current best solution of all p
 #ifndef PARTICLE_SWARM_H
 #define PARTICLE_SWARM_H
 
-// Include C classes
+// Include the MPI library
 #include <mpi.h>
-#include <math.h>
-#include <time.h>
-#include <stdlib.h>
 
 // Include C++ classes
 #include <algorithm>
 #include <filesystem>
 #include <limits>
+#include <memory>
 #include <optional>
 #include <string>
 #include <vector>
@@ -96,8 +94,8 @@ class ParticleSwarm : public Algorithm {
    public:
         // Define constructors and destructors
         ParticleSwarm();
-        ~ParticleSwarm(void){ DBG_PRINT("ParticleSwarm::DTOR"); Destroy(); }
-        void Destroy(void);
+        ~ParticleSwarm() { DBG_PRINT("ParticleSwarm::DTOR"); Destroy(); }
+        void Destroy();
 
         // Warm start functions
         bool RestoreCompletedAnalysis();                                         // Loads the best solution if warm starting from a completed analysis (PSO-GML hybrid)
@@ -107,12 +105,12 @@ class ParticleSwarm : public Algorithm {
         void UpdateSwarm(int generation);                                        // Function to update particle velocities/positions for the next iteration
 
         // Solution functions
-        void Optimize(void);                                                // Function to optimize a solution using PSO
-        void Calibrate(void);                                               // Function to solve least squares fitting using PSO
+        void Optimize();                                                    // Function to optimize a solution using PSO
+        void Calibrate();                                                   // Function to solve least squares fitting using PSO
 
         // Output functions
-        void WriteStartingMetrics(void);                                      // Function to write the starting PSO metrics
-        void WriteEndingMetrics(void);                                        // Function to write the ending PSO metrics
+        void WriteStartingMetrics();                                          // Function to write the starting PSO metrics
+        void WriteEndingMetrics();                                            // Function to write the ending PSO metrics
 
 
    private:
@@ -133,14 +131,14 @@ class ParticleSwarm : public Algorithm {
         int m_Generation = 0;                                                // Counter for the current generation number
         double m_CurStop = 1000.0;                                           // Current convergence value to be compared against m_StopVal
 
-        double m_BestObjectiveIteration = INFINITY;                          // Best objective within the iteration
+        double m_BestObjectiveIteration = std::numeric_limits<double>::infinity(); // Best objective within the iteration
         int m_BestObjectiveIndexIteration = -1;                              // Best objective index within the iteration
 
         int m_NumUprViols = 0;                                               // Counter for upper bound violations (used in reporting)
         int m_NumLwrViols = 0;                                               // Counter for lower bound violations (used in reporting)
 
         // Quad-tree initialization support
-        QuadTree* m_pTrees = NULL;
+        std::unique_ptr<QuadTree[]> m_pTrees;                                // One tree per parameter, created when first needed
         int m_TreeSize = 0;
 
         // Swarm state - one entry per particle

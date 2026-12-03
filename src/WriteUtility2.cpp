@@ -5,6 +5,7 @@
 #include <cstdio>
 #include <cstring>
 #include <format>
+#include <span>
 
 #include "ParameterABC.h"
 #include "PumpAndTreat.h"

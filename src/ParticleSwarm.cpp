@@ -25,6 +25,8 @@ best solution (cognitive behavior) along with the current best solution of all p
 #include <ranges>                                                                // std::ranges algorithms
 #include <span>                                                                  // std::span, for the values on a checkpoint line
 #include <string_view>                                                           // std::string_view, for the checkpoint constants
+#include <type_traits>                                                           // std::remove_reference_t, for reducing per-particle vectors
+#include <utility>                                                               // std::pair, for the numbered checkpoint files
 
 
 /**************************************************************************************************************************************************************
