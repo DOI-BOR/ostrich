@@ -1,5 +1,5 @@
 /******************************************************************************
-File      : SCEUA2.cpp
+File      : SCEUA.cpp
 Author    : L. Shawn Matott - Converted from Origincal SCEUA Fortran code
 Copyright : 2009, L. Shawn Matott
 
@@ -125,7 +125,7 @@ Version History
 ******************************************************************************/
 
 // Include the class header
-#include "SCEUA2.h"
+#include "SCEUA.h"
 
 /**************************************************************************************************************************************************************
 CTOR

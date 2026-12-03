@@ -35,7 +35,7 @@ XX-XX-XX    lsm   Reworked to use the common Algorithm class and the new
 #include "ParameterABC.h"
 #include "ObservationGroup.h"
 #include "Observation.h"
-#include "MathClass2.h"
+#include "MathClass.h"
 #include "Exception.h"
 #include "Utility.h"
 #include "WriteUtility2.h"

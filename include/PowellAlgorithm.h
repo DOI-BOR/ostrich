@@ -22,7 +22,7 @@ functionality provided by the Algorithm base class.
 // Include custom classes
 #include "MyHeaderInc.h"
 #include "Algorithm.h"
-#include "OptSearchClass2.h"
+#include "OptSearchClass.h"
 #include "ParameterGroup.h"
 #include "ReadUtility.h"
 #include "ParameterABC.h"

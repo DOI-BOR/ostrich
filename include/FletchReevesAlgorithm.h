@@ -23,8 +23,8 @@ solved using the shared, asynchronous MPI work-farming functionality provided by
 // Include custom classes
 #include "MyHeaderInc.h"
 #include "Algorithm.h"
-#include "OptMathClass2.h"
-#include "OptSearchClass2.h"
+#include "OptMathClass.h"
+#include "OptSearchClass.h"
 #include "ParameterGroup.h"
 #include "ReadUtility.h"
 #include "ParameterABC.h"

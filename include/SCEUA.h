@@ -1,5 +1,5 @@
 /******************************************************************************
-File      : SCEUA2.h
+File      : SCEUA.h
 Author    : L. Shawn Matott - Converted from Origincal SCEUA Fortran code
 Copyright : 2009, L. Shawn Matott
 

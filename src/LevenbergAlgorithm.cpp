@@ -10,7 +10,7 @@ user's manual, pages 9-42.
 ******************************************************************************/
 
 // Include the class header
-#include "LevenbergAlgorithm2.h"
+#include "LevenbergAlgorithm.h"
 
 /******************************************************************************
 CTOR()
