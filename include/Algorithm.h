@@ -16,6 +16,9 @@ these groups.
 // Include the MPI library
 #include <mpi.h>
 
+// Include C libraries. Remove after conversion
+#include <cstring>
+
 // Include C++ classes
 #include <string>
 #include <iostream>
