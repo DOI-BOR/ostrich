@@ -1243,8 +1243,8 @@ void Algorithm::SendWorkerParameters(int workerRank, int alternativeIndex, const
             // Real value. Transformation is permitted.
             parametersTemp.push_back(param->ConvertOutVal(parametersRegular[entryParameter]));
         } else {
-            // Integer value. Transformation is not permitted
-            parametersTemp.push_back(parametersRegular[entryParameter]);
+            // Integer value. Send the rounded, clamped value stored by the parameter group
+            parametersTemp.push_back(param->GetEstimatedValueTransformed());
         }
     }
 
@@ -1700,9 +1700,20 @@ Sets the alternative into the parameter group and returns it with the resulting 
 **************************************************************************************************************************************************************/
 std::vector<double> Algorithm::AddTiedParametersToAlternative(const std::vector<double>& parameters) {
 
+    // Need to introduce tied parameters here
     // Set the alternative values into the parameter object
     for (int entryParameter = 0; entryParameter < m_pParamGroup->GetNumParams(); entryParameter++) {
-        m_pParamGroup->GetParamPtr(entryParameter)->SetEstimatedValueTransformed(parameters[entryParameter]);
+        // Get the parameter
+        ParameterABC* temp = m_pParamGroup->GetParamPtr(entryParameter);
+
+        // Set the value into the parameter
+        temp->SetEstimatedValueTransformed(parameters[entryParameter]);
+
+        // Integer value. Use the rounded, clamped value stored by the parameter
+        // so the model receives exactly what OSTRICH records
+        if (entryParameter >= m_pParamGroup->GetNumRealParams()) {
+            parameters[entryParameter] = temp->GetEstimatedValueTransformed();
+        }
     }
 
     // Append the tied parameter values
@@ -1828,6 +1839,39 @@ void Algorithm::UpdateCache(const std::vector<std::vector<std::vector<double>>>&
 
 }
 
+
+/**************************************************************************************************************************************************************
+CalculateConvergence()
+
+Compares the population to the current best value in a standard manner across all algorithm implementations. 
+**************************************************************************************************************************************************************/
+double Algorithm::CalculateConvergence(double median) {
+    // Define an initial placeholder value for the convergence
+    double convergence = INFINITY;
+
+    // Handle the convergence calculation based on the magnitude of the median
+    if (median != 0) {
+        // The median is nonzero, which means the normal process should be followed
+        convergence = fabs((median - m_BestObjective) / median);
+    
+    } else if (median == 0 && m_BestObjective != 0) {
+        // This is an infeasible condition since it will result in a divide by zero error. However, the solve is still ongoing and may not be converged yet.
+        
+        // The check that needs to be made is if the best objective is within the tolerance of the algorithm. If it is, then the solve should be considered
+        // converged. If it's not, then the solve should continue. In either case, this keys off the absolute value of the best objective, which is what 
+        // should be returned here for that later check.
+        convergence = fabs(m_BestObjective);
+
+    } else if (median == 0 && m_BestObjective == 0) {
+        // This is a degenerate case where the solve should be considered converged. Set the convergenced value to zero.
+        convergence = 0;
+
+    }
+
+    // Return the convergence value to the algorithm implmentation
+    return convergence;
+
+}
 
 /**************************************************************************************************************************************************************
 CheckGlobalSensitivity()

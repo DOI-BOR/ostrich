@@ -21,6 +21,7 @@ Version History
 03-03-05    lsm   Added support for ON/OFF parameter threshold
 ******************************************************************************/
 #include <math.h>
+#include <cmath>
 #include <stdio.h>
 #include <string.h>
 
@@ -290,20 +291,18 @@ void RealParam::GetValAsStr(UnmoveableString valStr)
 /******************************************************************************
 IntParam::Destroy()
 ******************************************************************************/
-void IntParam::Destroy(void)
-{
+void IntParam::Destroy(void) {
    delete [] m_pName;
    IncDtorCount();
-} /* end Destroy() */
+} 
 
 /******************************************************************************
 CTOR (IntParam)
 ******************************************************************************/
-IntParam::IntParam(void)
-{
+IntParam::IntParam(void) {
    m_pName = NULL;
    IncCtorCount();
-} /* end default CTOR */
+} 
 
 /******************************************************************************
 IntParam::SetEstVal()
@@ -311,39 +310,36 @@ IntParam::SetEstVal()
 Sets the estimated value of the parameter. If the resquested estVal exceeds the
 parameter bounds, the amount of violation is returned.
 ******************************************************************************/
-double IntParam::SetEstimatedValueTransformed(double estVal)
-{
+double IntParam::SetEstimatedValueTransformed(double estVal) {
    double viol = 0.00;
    int tmp;
    char msg[80];
 
-   tmp = (int)floor(estVal + 0.5); //round to the nearest integer (truncation would round negative values toward zero)
+   //round to the nearest integer, halves away from zero. Must match IntParamWorker::SetValue.
+   tmp = (int)std::lround(estVal); 
 
-   if(tmp < m_lowerBoundTransformed) 
-   {            
+   if(tmp < m_lowerBoundTransformed) {            
       sprintf(msg, "%d < lower bound (%d)", tmp, m_lowerBoundTransformed);      
       LogError(ERR_PRM_BNDS, msg);
 	  viol = (double)(m_lowerBoundTransformed - tmp);
       tmp = m_lowerBoundTransformed;
-   }/* end if() */
-   if(tmp > m_upperBoundTransformed) 
-   {      
+   }
+   
+   if(tmp > m_upperBoundTransformed) {      
       sprintf(msg, "%d > upper bound (%d)", tmp, m_upperBoundTransformed);
       LogError(ERR_PRM_BNDS, msg);
 	  viol = (double)(tmp - m_upperBoundTransformed);
       tmp = m_upperBoundTransformed;
-   }/* end if() */
+   }
 
    m_estimatedValueTransformed = tmp;
    return viol;
-} /* end IntParam::SetEstVal() */
+} 
 
 /******************************************************************************
 CTOR (IntParam)
 ******************************************************************************/
-IntParam::IntParam(IroncladString name, int initialValue, int lowerBound, 
-                   int upperBound)
-{
+IntParam::IntParam(IroncladString name, int initialValue, int lowerBound, int upperBound) {
    int len;
 
    len = (int)strlen(name) + 10;  

@@ -155,7 +155,7 @@ LevenbergAlgorithm::LevenbergAlgorithm() {
                     m_DerivativeType = FIRST_FORWARD;
                 } else if (strcmp(tmp2, "FirstBackward") == 0) { 
                     m_DerivativeType = FIRST_BACKWARD;
-                } else if (strcmp(tmp2, "FirstCental") == 0) { 
+                } else if (strcmp(tmp2, "FirstCentral") == 0) { 
                     m_DerivativeType = FIRST_CENTRAL; 
                 }
 

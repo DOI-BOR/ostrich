@@ -19,6 +19,7 @@ Version History
 
 #include "MyHeaderInc.h"
 #include "string"
+#include <cmath>
 
 // forward decs
 class ConstraintABC;
@@ -89,7 +90,7 @@ class IntParamWorker : public ParameterWorkerABC {
       void Write(FILE* pFile, int type);
 
       double GetValue(void){ return (double)m_value;}
-      void SetValue(double value){ m_value = (double)value; }
+      void SetValue(double value){ m_value = (int)std::lround(value); } // same rounding as IntParam::SetEstimatedValueTransformed
       const char * GetType(void) {return "integer";}
 
 

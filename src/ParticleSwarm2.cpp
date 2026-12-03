@@ -418,13 +418,13 @@ void ParticleSwarm::Optimize(void) {
 
     // Compute the swarm's best and set it as the running best, if it is an improvement
     GetBestSingleObjective(objectives, m_BestObjectiveIteration, m_BestObjectiveIndexIteration);
-    if (m_BestObjectiveIteration < m_BestObjective) {
+    if (m_BestAlternative.empty() || m_BestObjectiveIteration < m_BestObjective) {
         m_BestObjective = m_BestObjectiveIteration;
         m_BestAlternative = m_Positions[m_BestObjectiveIndexIteration];
     }
 
     double median = CalcSwarmMedian(objectives);
-    m_CurStop = fabs((median - m_BestObjective) / median);
+    m_CurStop = CalculateConvergence(median);
 
     // Set the values into the pointer groups
     for (int entryParam = 0; entryParam < numberOfParameters; entryParam++) {
@@ -453,13 +453,13 @@ void ParticleSwarm::Optimize(void) {
         }
 
         GetBestSingleObjective(m_PersonalBestObjectives, m_BestObjectiveIteration, m_BestObjectiveIndexIteration);
-        if (m_BestObjectiveIteration < m_BestObjective) {
+        if (m_BestAlternative.empty() || m_BestObjectiveIteration < m_BestObjective) {
             m_BestObjective = m_BestObjectiveIteration;
             m_BestAlternative = m_PersonalBestPositions[m_BestObjectiveIndexIteration];
         }
 
         median = CalcSwarmMedian(objectives);
-        m_CurStop = fabs((median - m_BestObjective) / median);
+        m_CurStop = CalculateConvergence(median);
 
         // Set the values into the pointer groups
         for (int entryParam = 0; entryParam < numberOfParameters; entryParam++) {
