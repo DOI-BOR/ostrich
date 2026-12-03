@@ -1700,6 +1700,9 @@ Sets the alternative into the parameter group and returns it with the resulting 
 **************************************************************************************************************************************************************/
 std::vector<double> Algorithm::AddTiedParametersToAlternative(const std::vector<double>& parameters) {
 
+    // Copy the alternative so integer parameters can be replaced with their rounded values
+    std::vector<double> parametersWithTied = parameters;
+
     // Need to introduce tied parameters here
     // Set the alternative values into the parameter object
     for (int entryParameter = 0; entryParameter < m_pParamGroup->GetNumParams(); entryParameter++) {
@@ -1712,16 +1715,16 @@ std::vector<double> Algorithm::AddTiedParametersToAlternative(const std::vector<
         // Integer value. Use the rounded, clamped value stored by the parameter
         // so the model receives exactly what OSTRICH records
         if (entryParameter >= m_pParamGroup->GetNumRealParams()) {
-            parameters[entryParameter] = temp->GetEstimatedValueTransformed();
+            parametersWithTied[entryParameter] = temp->GetEstimatedValueTransformed();
         }
     }
 
     // Append the tied parameter values
-    std::vector<double> parametersWithTied = parameters;
     for (int entryParameterTied = 0; entryParameterTied < m_pParamGroup->GetNumTiedParams(); entryParameterTied++) {
         parametersWithTied.push_back(m_pParamGroup->GetTiedParamPtr(entryParameterTied)->GetEstimatedValueTransformed());
     }
 
+    // Return the updated parameters
     return parametersWithTied;
 }
 
