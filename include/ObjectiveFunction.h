@@ -23,10 +23,8 @@ Version History
 class ConstraintABC;
 class ObservationGroup;
 
-extern "C" {
-  double BoxCox(double y);
-  double UnWeightJacobian(double J, double w);
-}
+double BoxCox(double y);
+double UnWeightJacobian(double J, double w);
 
 /******************************************************************************
 class ObjectiveFunction

@@ -87,9 +87,7 @@ class GeneticAlgorithm : public Algorithm {
       
 }; 
 
-extern "C" {
 void GA_Program(int argC, StringType argV[]);
-}
 
 #endif 
 

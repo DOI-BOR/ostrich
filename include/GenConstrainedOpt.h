@@ -65,10 +65,7 @@ class GCOP : public ObjectiveFunction
       ConstraintABC * m_pConstraints; //linked-list of constraints
 }; /* end class GCOP */
 
-//C-style functions
-extern "C"
-{
-   IroncladString GetPenMethStr(LmtPenType i);
-}
+//free functions
+IroncladString GetPenMethStr(LmtPenType i);
 
 #endif /* GCOP */

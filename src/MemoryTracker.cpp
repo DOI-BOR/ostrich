@@ -34,13 +34,14 @@ double GetMemUsage(void)
   #include "sys/sysinfo.h"
 #endif
 
-extern "C" {   
 #ifndef _WIN32
+// /proc readers used only by this file (defined at the bottom)
+namespace {
    double parseLine(char* line);
-   double getVmSize(void);
-   double getVmRSS(void);
-#endif
+   double getVmSize();
+   double getVmRSS();
 }
+#endif
 
 /******************************************************************************
 GetMemUsage()
@@ -174,6 +175,7 @@ void LogMemUsage(char * file, const char * tag)
 
 
 #ifndef _WIN32
+namespace {
    double parseLine(char* line)
    {
       int i = strlen(line);
@@ -184,8 +186,8 @@ void LogMemUsage(char * file, const char * tag)
    }
 
    //Note: this value is in KB!
-   double getVmSize(void)
-   { 
+   double getVmSize()
+   {
       FILE* file = fopen("/proc/self/status", "r");
       int result = -1;
       char line[128];
@@ -203,7 +205,7 @@ void LogMemUsage(char * file, const char * tag)
     }
 
     //Note: this value is in KB!
-    double getVmRSS(void)
+    double getVmRSS()
     { 
        FILE* file = fopen("/proc/self/status", "r");
        int result = -1;
@@ -220,5 +222,6 @@ void LogMemUsage(char * file, const char * tag)
        fclose(file);
        return result;
     }
+} // namespace
 #endif
 #endif

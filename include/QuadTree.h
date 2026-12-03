@@ -48,9 +48,7 @@ class QuadTree
       double * GetLevel(int lvl);      
 }; /* end class QuadTree */
 
-extern "C" {
 double * GetTreeCombo(int lvl, int idx, QuadTree * pList, int size);
-}
 
 #endif /* QUAD_TREE_H */
 

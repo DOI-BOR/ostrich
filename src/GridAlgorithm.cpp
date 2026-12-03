@@ -219,7 +219,7 @@ void GridAlgorithm::Optimize(void) {
         double median = CalcMedian(objectivesScratch.data(), (int)batchSize);
 
         // Update the global best, if improved by this batch
-        if (batchBestObjective < m_BestObjective) {
+        if (m_BestAlternative.empty() || batchBestObjective < m_BestObjective) {
             m_BestObjective = batchBestObjective;
             m_BestAlternative = samples[batchBestIndex];
         }

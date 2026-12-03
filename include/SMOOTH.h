@@ -52,9 +52,7 @@ class SMOOTH : public AlgorithmABC
       int m_CurIter;
 }; /* end class SMOOTH */
 
-extern "C" {
 void SMOOTH_Program(int argC, StringType argV[]);
-}
 
 #endif /* SMOOTH_H */
 

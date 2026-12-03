@@ -181,9 +181,15 @@ double ComboSA::Melt(double bestObjective) {
 
     dEavg /= (double)m_NumMelts;
 
+    // Track the best solution
+    if (bestObjective < m_BestObjective) {
+        m_BestObjective = bestObjective;
+        m_BestAlternative = m_Current;
+    }
+
     // Compute the current convergence value
     double Emed = CalcMedian(melts.data(), m_NumMelts);
-    m_CurStop = fabs((Emed - bestObjective) / Emed);
+    m_CurStop = CalculateConvergence(Emed);
 
     // Assign the initial temperature
     double dEmax = dEavg + 3.00 * CalcStdDev(pdE.data(), m_NumMelts, CENTRAL_TEND_PCTILE);
@@ -194,12 +200,6 @@ double ComboSA::Melt(double bestObjective) {
     if ((m_TempFactor >= 1.00) || (m_TempFactor <= 0.00)) {
         LogError(ERR_BAD_ARGS, "Invalid temperature reduction rate; using internally calculated value");
         m_TempFactor = pow((1.00 / m_InitTemp), 1.00 / (double)m_MaxOuter);
-    }
-
-    // Track the best solution
-    if (bestObjective < m_BestObjective) {
-        m_BestObjective = bestObjective;
-        m_BestAlternative = m_Current;
     }
 
     return bestObjective;
@@ -321,7 +321,7 @@ double ComboSA::Equilibrate(double bestObjective) {
 
     // Compute the current convergence value
     double median = CalcMedian(finner.data(), m_MaxInner);
-    m_CurStop = fabs((median - bestObjective) / median);
+    m_CurStop = CalculateConvergence(median);
 
     // Compute avg. probability of acceptance for the equilibration
     if (m_NumProbTests > 0) {

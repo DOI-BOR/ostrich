@@ -268,9 +268,15 @@ double VandSA::Melt(double bestObjective) {
         }
     }
 
+    // Track the best solution
+    if (bestObjective < m_BestObjective) {
+        m_BestObjective = bestObjective;
+        m_BestAlternative = m_Current;
+    }
+
     // Compute the current convergence value
     double median = CalcMedian(melts.data(), m_NumMelts);
-    m_CurStop = fabs((median - bestObjective) / median);
+    m_CurStop = CalculateConvergence(median);
 
     /*---------------------------------------------
     Check the initial temperature against the
@@ -301,12 +307,6 @@ double VandSA::Melt(double bestObjective) {
         // User-supplied reduction rate is not valid, compute internally
         LogError(ERR_BAD_ARGS, "Invalid temperature reduction rate; using internally calculated value");
         m_TempFactor = pow((1.00 / m_InitTemp), 1.00 / (double)m_MaxOuter);
-    }
-
-    // Track the best solution
-    if (bestObjective < m_BestObjective) {
-        m_BestObjective = bestObjective;
-        m_BestAlternative = m_Current;
     }
 
     return bestObjective;
@@ -528,7 +528,7 @@ double VandSA::Equilibrate(double bestObjective) {
 
     // Compute the current convergence value (eqn 18 of the paper)
     double median = CalcMedian(finner.data(), m_MaxInner);
-    m_CurStop = fabs((median - bestObjective) / median);
+    m_CurStop = CalculateConvergence(median);
 
     // Update the step distribution matrix
     UpdateStepMatrix(transitions);

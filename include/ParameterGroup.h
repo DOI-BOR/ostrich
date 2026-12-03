@@ -34,8 +34,8 @@ class TiedParamABC;
 class GeomParamABC;
 class FilePair;
 class FilePipe;
-struct AUG_VERT_LIST_STRUCT;
-struct AUG_CIRCLE_STRUCT;
+struct AugVertexList;
+struct AugCircle;
 
 /******************************************************************************
 class ParameterGroup
@@ -102,9 +102,9 @@ class ParameterGroup
       void InitTiedParams(IroncladString pFileName);
       void InitGeomParams(IroncladString pFileName);
       bool m_bExtracted;
-	  struct AUG_VERT_LIST_STRUCT * InitAugVertex(IroncladString xstr, IroncladString ystr,
+	  AugVertexList * InitAugVertex(IroncladString xstr, IroncladString ystr,
                                     IroncladString zstr);
-	  struct AUG_CIRCLE_STRUCT * InitAugCircle(IroncladString xstr, IroncladString ystr,
+	  AugCircle * InitAugCircle(IroncladString xstr, IroncladString ystr,
                                     IroncladString zstr, IroncladString rstr);
 }; /* end class ParameterGroup */
 

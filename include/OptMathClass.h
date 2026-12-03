@@ -69,4 +69,5 @@ class OptMathClass2 {
                              std::vector<double>& gradient, double& fmin, std::vector<double>& xmin); // Function to compute a set of derivatives together
 };
 
+
 #endif /* OPT_MATH_CLASS_H */

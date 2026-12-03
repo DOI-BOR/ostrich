@@ -15,7 +15,8 @@
 #include "LevenbergAlgorithm.h"
 #include "GridAlgorithm.h"
 #include "GeneticAlgorithm.h"
-#include "DDSAlgorithm.h"/*JRC*/
+#include "ParticleSwarm.h"
+#include "DDSAlgorithm.h"
 #include "PDDSAlgorithm.h"
 #include "DiscreteDDSAlgorithm.h"
 #include "StatUtility.h"

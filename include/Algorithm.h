@@ -13,9 +13,11 @@ these groups.
 #ifndef ALGORITHM_H
 #define ALGORITHM_H
 
-// Include C classes
+// Include the MPI library
 #include <mpi.h>
-#include <math.h>
+
+// Include C libraries. Remove after conversion
+#include <cstring>
 
 // Include C++ classes
 #include <string>
@@ -23,7 +25,7 @@ these groups.
 #include <chrono>
 #include <thread>
 #include <filesystem>
-#include <cstring>
+#include <limits>
 #include <vector>
 #include <algorithm>
 
@@ -61,61 +63,64 @@ these groups.
 class Algorithm {
 public:
     // Define constructors and destructors
-    Algorithm(void);
-    ~Algorithm(void) { DBG_PRINT("AlgorithmABC2::DTOR"); Destroy(); }
-    void Destroy(void);
+    Algorithm();
+    ~Algorithm() { DBG_PRINT("AlgorithmABC2::DTOR"); Destroy(); }
+    void Destroy();
 
     // Solution variables
     bool m_bWarmStart = false;                                                      // Start the solution from a previously terminated run
-    StringType  m_ExecCmd = NULL;                                                   // Command used to solve the model
+    std::string m_ExecCmd;                                                          // Command used to solve the model
     bool m_bSolveOnPrimary = false;                                                 // Solve on the primary worker in addition to the secondary workers
 
     // Objective variables
-    double m_BestObjective = INFINITY;                                              // Best objective
+    double m_BestObjective = std::numeric_limits<double>::infinity();              // Best objective
     std::vector<double> m_BestAlternative;                                          // Best alternative
     int m_NumSolves = 0;                                                            // Number of times the model has been solved
 
     // Defiine objective functions
-    ObjectiveFunction* GetObjFuncPtr(void);
-    double GetObjectiveFunctionValue(void) { return m_BestObjective; }              // Gets the current best objective function value
+    ObjectiveFunction* GetObjFuncPtr();
+    double GetObjectiveFunctionValue() { return m_BestObjective; }                  // Gets the current best objective function value
     void SetObjectiveFunctionValue(double curVal) { m_BestObjective = curVal; }     // Sets the current best objective function value
-    ObjFuncType GetObjectiveFunctionType(void) { return m_ObjFuncId; }              // Gets the current object function type
-    UnchangeableString GetObjectiveFunctionString(void);                            // Gets the string describing the current objective function
-    
-    void GetBestSingleObjective(std::vector<double> objectives, double& bestObjective, int& bestIndex); //  Gets the best objective function and index from a vector
+    ObjFuncType GetObjectiveFunctionType() { return m_ObjFuncId; }                  // Gets the current object function type
+    UnchangeableString GetObjectiveFunctionString();                                // Gets the string describing the current objective function
+
+    void GetBestSingleObjective(const std::vector<double>& objectives, double& bestObjective, int& bestIndex); //  Gets the best objective function and index from a vector
 
     // Define public functions
-    ObservationGroup* GetObsGroupPtr(void);                                         // Function to get the observation group pointer
-    ParameterGroup* GetParamGroupPtr(void);                                         // Function to get the parameter group pointer
-    void PerformParameterCorrections(void);                                         // Function to correct any parameters
+    ObservationGroup* GetObsGroupPtr();                                             // Function to get the observation group pointer
+    ParameterGroup* GetParamGroupPtr();                                             // Function to get the parameter group pointer
+    void PerformParameterCorrections();                                             // Function to correct any parameters
     //void   CheckGlobalSensitivity(void);                                          // Function to check the gobal sensitivity
-    int GetNumDigitsOfPrecision(void) { return m_Precision; }                       // Function to get the number of model precision digits
-    
+    int GetNumDigitsOfPrecision() { return m_Precision; }                           // Function to get the number of model precision digits
+
     // Expose functions to inheriting subclasses
-    void ConfigureWorkers(std::vector<int>);                                        // Configure the workders for the solution
-    void ManageSingleObjectiveIterations(std::vector<std::vector<double>> parameters, int startingIndex, int numberOfParameters,
+    void ConfigureWorkers(const std::vector<int>& solveCounts);                     // Configure the workders for the solution
+    void ManageSingleObjectiveIterations(const std::vector<std::vector<double>>& parameters, int startingIndex, int numberOfParameters,
                                          std::vector<double>& objectives);          // Solve using a single objective function
-    void ManageMultiObjectiveIterations(std::vector<std::vector<double>> parameters, int startingIndex,
+    void ManageMultiObjectiveIterations(const std::vector<std::vector<double>>& parameters, int startingIndex,
                                         std::vector<std::vector<double>>& objectives); // Solve using multiple objective functions
     void SetMultiObjective(int numberOfObjectives);                                 // Configure a multi-objective solution. Call before ConfigureWorkers().
-    int GetNumberOfObjectives(void) { return m_NumObjectives; }                     // Gets the number of objectives returned by each solve
+    int GetNumberOfObjectives() { return m_NumObjectives; }                         // Gets the number of objectives returned by each solve
     void TerminateWorkers();                                                        // Terminate all workers
 
     // Warm restart functions
-    void WarmStart(void);                                                                   // Function to warm start from a previous solution
-    void FindPreviousBest(std::vector<std::vector<std::vector<double>>>);                   // Sets previous best solution from log files
-    void AdjustPrimaryCounts(std::vector<std::vector<std::vector<double>>> previousSolves); // Sets previous number of solves from log files
-    std::vector<int> AdjustSecondaryCounts(std::vector<std::vector<std::vector<double>>> previousSolves);     // Returns a vector for the solves per worker
-    void UpdateCache(std::vector<std::vector<std::vector<double>>> previousSolves);         // Updates solve cache information to prevent additional solves
+    void WarmStart();                                                                                         // Function to warm start from a previous solution
+    void FindPreviousBest(const std::vector<std::vector<std::vector<double>>>& previousSolves);               // Sets previous best solution from log files
+    void AdjustPrimaryCounts(const std::vector<std::vector<std::vector<double>>>& previousSolves);            // Sets previous number of solves from log files
+    std::vector<int> AdjustSecondaryCounts(const std::vector<std::vector<std::vector<double>>>& previousSolves); // Returns a vector for the solves per worker
+    void UpdateCache(const std::vector<std::vector<std::vector<double>>>& previousSolves);                    // Updates solve cache information to prevent additional solves
+
+    // Shared math functions across algorithm implmentations
+    double CalculateConvergence(double median);                                     // Provides a standard function for calculating population convergence
 
 private:
     // Working directory information
-    char pDirName[DEF_STR_SZ];                                                      // Working directory for the analysis
-    char m_DirPrefix[DEF_STR_SZ];                                                   // Stem of the worker path without the rank
+    std::string m_DirPrefix;                                                        // Stem of the worker path without the rank
 
     // File information
     std::vector<std::vector<std::string>> fileListPairs;                            // File template/output pairs
-    FileList* m_pFileCleanupList = NULL;                                            // Files to cleanup after a run
+    FileList* m_pFileCleanupList = nullptr;                                         // Files to cleanup after a run
+    void AddToCleanupList(const std::string& fileName);                             // Adds a file to the cleanup list
 
     // Caching setup information
     bool m_bCaching = false;                                                        // Flag to indicate if caching should be enabled
@@ -150,16 +155,15 @@ private:
     
     // Objective information    
     bool m_bMultiObjProblem = false;                                                // Flag to indicate if multi-objective optimization should be used
-    double* m_CurMultiObjF = NULL;
 
     // Solution functions
     std::vector<std::vector<double>> CreateInitialSample(int sampleSize);           // Function to create an initial sample
     std::vector<std::vector<double>> CreateSample(int sampleSize);                  // Function to create a sample for subsquent iterations
-    void Optimize(void);                                                            // Function to call the algorithm in optimization mode
-    void Calibrate(void);                                                           // Function to call the algorithm in LS fitting mode                                              
+    void Optimize();                                                                // Function to call the algorithm in optimization mode
+    void Calibrate();                                                               // Function to call the algorithm in LS fitting mode
     void AddDatabase(DatabaseABC* pDbase);                                          // Function to output to a database
     void ManagePreserveBest(double& solutionObjective, double alternativeObjective, MPI_Status mpiStatus); // Function to preserve model solves
-    std::vector<double> AddTiedParametersToAlternative(std::vector<double> parameters);                    // Appends tied parameters onto alternative vector
+    std::vector<double> AddTiedParametersToAlternative(const std::vector<double>& parameters);             // Appends tied parameters onto alternative vector
 
     // MPI communication functions
     void ConfigureWorkerDirectory(int workerRank);
@@ -171,23 +175,24 @@ private:
     void ConfigureWorkerParameterGroups(int workerRank, bool mMPI);
     void ConfigureSolveCounts(int workerRank, bool bMPI, int solves);
     void ConfigureObjectiveType(int workerRank, bool bMPI);
-    void StoreMultiObjectiveResult(std::vector<std::vector<double>>& parameters, std::vector<std::vector<double>>& objectives,
+    void StoreMultiObjectiveResult(const std::vector<std::vector<double>>& parameters, std::vector<std::vector<double>>& objectives,
                                    int alternativeIndex, std::vector<double> result); // Stores a multi-objective result and updates the cache
 
     void SendWorkerContinue(int workerRank, bool workerContinue);
     void SendWorkerPreserveBest(int workerRank, bool preserveModel);
-    void SendWorkerParameters(int workerRank, int alternativeIndex, std::vector<double> parameters);
+    void SendWorkerParameters(int workerRank, int alternativeIndex, const std::vector<double>& parameters);
 
-    void ReceiveWorkerPreserveBest(void);    
+    void ReceiveWorkerPreserveBest();
+
 
 protected:
     // Set the default groups for the class
     ObjFuncType m_ObjFuncId = OBJ_FUNC_WSSE;                                        // Objective function type
-    ObservationGroup* m_pObsGroup = NULL;                                           // Observation group
-    ObjectiveFunction* m_pObjFunc = NULL;                                           // Objective function
-    ParameterGroup* m_pParamGroup = NULL;                                           // Parameter group
-    DecisionModule* m_pDecision = NULL;                                             // Decision module
-    ParameterCorrection* m_pParameterCorrection = NULL;                             // Parameter correction
+    ObservationGroup* m_pObsGroup = nullptr;                                        // Observation group
+    ObjectiveFunction* m_pObjFunc = nullptr;                                        // Objective function
+    ParameterGroup* m_pParamGroup = nullptr;                                        // Parameter group
+    DecisionModule* m_pDecision = nullptr;                                          // Decision module
+    ParameterCorrection* m_pParameterCorrection = nullptr;                          // Parameter correction
     //TelescopeType m_Telescope;                                                    // Telescoping bounds strategy
 
 

@@ -158,10 +158,8 @@ class LevenbergAlgorithm : public Algorithm {
       int m_NumMoveViols;*/ //move limit violations
 }; 
 
-extern "C" {
 void LEV_Program(int argc, StringType argv[]);
 //void GMLMS_Program(int argc, StringType argv[]);
-}
 
 #endif /* LEVENBERG_ALGORITHM_H */
 

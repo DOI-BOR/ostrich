@@ -66,10 +66,8 @@ class RejectionSampler : public AlgorithmABC
       double * m_pBigBuf;
 }; /* end class RejectionSampler */
 
-extern "C" {
 void RJSMP_Program(int argC, StringType argV[]);
 void METRO_Program(int argC, StringType argV[]);
-}
 
 #endif /* REJECTION_SAMPLER_H */
 

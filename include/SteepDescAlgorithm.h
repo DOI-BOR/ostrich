@@ -104,9 +104,7 @@ class SteepDescAlgorithm : public Algorithm
       std::vector<double> m_dObjFuncHistory;
 }; /* end class SteepDescAlgorithm */
 
-extern "C" {
 void STPDSC_Program(int argc, StringType argv[]);
-}
 
 #endif /* STEEP_DESC_ALGORITHM_H */
 
