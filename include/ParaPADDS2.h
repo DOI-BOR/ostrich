@@ -30,8 +30,6 @@ class ParaPADDS : public PADDS {
         void WriteFrontObjectives(void);                                    // Function to write the objectives of the non-dominated solutions (c_results.txt)
 };
 
-extern "C" {
 void PARA_PADDS_Program(int argC, StringType argV[]);
-}
 
 #endif /* PARA_PADDS_ALGORITHM_H */

@@ -64,8 +64,6 @@ class DDSAlgorithm : public Algorithm {
         void SetParameterGroup(std::vector<double> parameters);             // Function to set values into the parameter group
 };
 
-extern "C" {
 void DDS_Program(int argC, StringType argV[]);
-}
 
 #endif /* DDS_ALGORITHM_H */

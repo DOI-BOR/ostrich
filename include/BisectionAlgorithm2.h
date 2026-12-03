@@ -67,8 +67,6 @@ class BisectionAlgorithm : public Algorithm {
 
 }; 
 
-extern "C" {
 void BIS_Program(int argC, StringType argV[]);
-}
 
 #endif 

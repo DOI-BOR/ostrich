@@ -92,8 +92,6 @@ class DDSAU : public Algorithm {
         void WriteSolutionLine(FILE* pFile, int run, double objective, std::vector<double> parameters); // Function to write an evaluation
 };
 
-extern "C" {
 void DDSAU_Program(int argC, StringType argV[]);
-}
 
 #endif /* DDSAU_ALGORITHM_H */

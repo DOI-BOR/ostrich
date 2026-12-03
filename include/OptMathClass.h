@@ -75,10 +75,8 @@ class OptMathClass
       double CalcOptimalStepSize(int idx);
 }; /* end class OptMathClass */
 
-extern "C" {
 void Gradient_Program(int argc, StringType argv[]);
 void Hessian_Program(int argc, StringType argv[]);
-}
 
 #endif /* OPT_MATH_CLASS_H */
 

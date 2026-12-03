@@ -74,8 +74,6 @@ class PDDSAlgorithm : public Algorithm {
         void WriteStatus(int evaluation, double objective, std::vector<double> parameters); // Function to append the current best to dds_status.out
 };
 
-extern "C" {
 void PDDS_Program(int argC, StringType argV[]);
-}
 
 #endif /* PDDS_ALGORITHM_H */

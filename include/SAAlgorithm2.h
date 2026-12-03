@@ -92,8 +92,6 @@ class SAAlgorithm : public Algorithm {
 
 };
 
-extern "C" {
 void SA_Program(int argC, StringType argV[]);
-}
 
 #endif

@@ -67,8 +67,6 @@ class GridAlgorithm : public Algorithm {
 
 };
 
-extern "C" {
 void GRID_Program(int argC, StringType argV[]);
-}
 
 #endif

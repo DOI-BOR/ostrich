@@ -19,35 +19,30 @@ Version History
 class ParameterABC;
 class TiedParamABC;
 
-extern "C" {
-   /* define a structure to contain geometry vertices */
-   typedef struct VERTEX_LIST_STRUCT
-   { 
-      double x, y, z;
-      struct VERTEX_LIST_STRUCT * pNxt;
-   }VertexList;
+/* define a structure to contain geometry vertices */
+struct VertexList {
+   double x, y, z;
+   VertexList * pNxt;   // next vertex in the list
+};
 
-   /* define a structure to contain augmented geometry vertices */
-   typedef struct AUG_VERT_LIST_STRUCT
-   { 
-      ParameterABC * px, * py, * pz;
-      TiedParamABC * tx, * ty, * tz;
-      double x, y, z;
-      struct AUG_VERT_LIST_STRUCT * pNxt;
-   }AugVertexList;
+/* define a structure to contain augmented geometry vertices */
+struct AugVertexList {
+   ParameterABC * px, * py, * pz;   // parameters that set the coordinates
+   TiedParamABC * tx, * ty, * tz;   // tied parameters that set the coordinates
+   double x, y, z;                  // fixed coordinate values
+   AugVertexList * pNxt;            // next vertex in the list
+};
 
-   /* define a structure to contain augmented circle vertices */
-   typedef struct AUG_CIRCLE_STRUCT
-   { 
-      ParameterABC * px, * py, * pz, * pr;
-      TiedParamABC * tx, * ty, * tz, * tr;
-      double x, y, z, r;
-   }AugCircle;
+/* define a structure to contain augmented circle vertices */
+struct AugCircle {
+   ParameterABC * px, * py, * pz, * pr;   // parameters that set center and radius
+   TiedParamABC * tx, * ty, * tz, * tr;   // tied parameters that set center and radius
+   double x, y, z, r;                     // fixed center and radius values
+};
 
-   void ConvertAugCircle(AugCircle * pAug, Circle2D * pCirc, double * pZ);
-   void ConvertAugVertex(AugVertexList * pVert, VertexList * pConv);
-   void DestroyVertexList(VertexList * pList);
-   void DestroyAugVertexList(AugVertexList * pList);
-}/* end extern */
+void ConvertAugCircle(AugCircle * pAug, Circle2D * pCirc, double * pZ);
+void ConvertAugVertex(AugVertexList * pVert, VertexList * pConv);
+void DestroyVertexList(VertexList * pList);
+void DestroyAugVertexList(AugVertexList * pList);
 
 #endif /* VERTEX_LIST_H */

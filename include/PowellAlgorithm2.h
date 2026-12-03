@@ -69,8 +69,6 @@ class PowellAlgorithm : public Algorithm {
         void SetParameterGroup(std::vector<double> parameters);             // Function to set values into the parameter group
 };
 
-extern "C" {
 void PWL_Program(int argC, StringType argV[]);
-}
 
 #endif /* POWELL_ALGORITHM_H */
