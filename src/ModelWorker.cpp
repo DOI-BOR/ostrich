@@ -59,6 +59,23 @@ void ModelWorker::WorkMPI(void) {
 }
 
 /**************************************************************************************************************************************************************
+ReceiveBroadcastFromPrimary
+
+Receives a yes/no decision that the primary worker shares with Algorithm::BroadcastToWorkers(). This is the secondary worker side of a broadcast, and must
+be called at the same point in the work as the primary worker's call. It is static because it may be needed before the worker is configured, such as when
+the PSO-GML hybrid decides if the particle swarm phase is skipped by a warm start.
+**************************************************************************************************************************************************************/
+bool ModelWorker::ReceiveBroadcastFromPrimary() {
+
+    // Receive the decision from the primary worker (rank 0). MPI has no bool type, so the decision is sent as an int.
+    int flag = 0;
+    MPI_Bcast(&flag, 1, MPI_INT, 0, MPI_COMM_WORLD);
+
+    // Return the decision to the calling function
+    return flag != 0;
+}
+
+/**************************************************************************************************************************************************************
 SetupMPI
 
 Receives configuration information from the primary worker through the MPI interface in the correct order.

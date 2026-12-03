@@ -22,75 +22,6 @@ namespace {
 // Value used to flag alternatives that were not (or could not be) solved
 constexpr double kInfinity = std::numeric_limits<double>::infinity();
 
-// Whitespace as understood by the legacy input parsers
-constexpr std::string_view kWhitespace = " \t\r\n";
-
-/**************************************************************************************************************************************************************
-IsWhitespace()
-
-Returns true if the character is a space, tab, carriage return or line feed.
-**************************************************************************************************************************************************************/
-bool IsWhitespace(char c) {
-    return kWhitespace.find(c) != std::string_view::npos;
-}
-
-/**************************************************************************************************************************************************************
-Trimmed()
-
-Returns a copy of the text without leading or trailing whitespace.
-**************************************************************************************************************************************************************/
-std::string Trimmed(std::string_view text) {
-    // Locate the first and last non-whitespace characters
-    const std::size_t first = text.find_first_not_of(kWhitespace);
-    if (first == std::string_view::npos) {
-        return {};
-    }
-    const std::size_t last = text.find_last_not_of(kWhitespace);
-
-    // Copy the characters between them
-    return std::string(text.substr(first, last - first + 1));
-}
-
-/**************************************************************************************************************************************************************
-ToLower()
-
-Returns a lower case copy of the text.
-**************************************************************************************************************************************************************/
-std::string ToLower(std::string text) {
-    // Use the classic "C" locale so results do not depend on the user's locale settings
-    const std::locale& classic = std::locale::classic();
-    std::ranges::transform(text, text.begin(), [&classic](char c) { return std::tolower(c, classic); });
-    return text;
-}
-
-/**************************************************************************************************************************************************************
-Contains()
-
-Returns true if the text contains the given part.
-**************************************************************************************************************************************************************/
-bool Contains(std::string_view text, std::string_view part) {
-    return text.find(part) != std::string_view::npos;
-}
-
-/**************************************************************************************************************************************************************
-Field()
-
-Returns the whitespace-separated field at the given index (0 = first field), or an empty string if the line has fewer fields.
-**************************************************************************************************************************************************************/
-std::string Field(const std::string& line, int index) {
-    // Stream the line one field at a time
-    std::istringstream stream(line);
-    std::string field;
-
-    // Skip ahead to the requested field
-    for (int entry = 0; entry <= index; entry++) {
-        if (!(stream >> field)) {
-            return {};
-        }
-    }
-    return field;
-}
-
 /**************************************************************************************************************************************************************
 NextFileName()
 
@@ -129,85 +60,6 @@ void SendString(std::string text, int workerRank, int tag) {
     MPI_Send(text.data(), static_cast<int>(text.size()) + 1, MPI_CHAR, workerRank, tag, MPI_COMM_WORLD);
 }
 
-/**************************************************************************************************************************************************************
-class ConfigFile
-
-Holds the lines of the Ostrich input file in memory and provides the token searches used by the constructor. Each search follows the rules of the
-legacy FindToken(), CheckToken() and GetNxtDataLine() routines: lines starting with '#' are comments, and a token matches any line that contains it.
-**************************************************************************************************************************************************************/
-class ConfigFile {
-public:
-    // Read all lines of the file; exits the program if the file cannot be opened
-    explicit ConfigFile(std::string fileName) : m_FileName(std::move(fileName)) {
-        std::ifstream file(m_FileName);
-        if (!file) {
-            FileOpenFailure("Algorithm::CTOR", m_FileName.c_str());
-        }
-
-        // Store each line, without its line ending
-        for (std::string line; std::getline(file, line);) {
-            m_Lines.push_back(std::move(line));
-        }
-    }
-
-    // Move back to the start of the file
-    void Rewind() { m_Next = 0; }
-
-    // Find the next line containing the token. On success the position moves past that line, otherwise the file is rewound.
-    std::optional<std::string> Check(std::string_view token) {
-        for (std::size_t entry = m_Next; entry < m_Lines.size(); entry++) {
-            const std::string& line = m_Lines[entry];
-
-            // Skip comments and lines without the token
-            if (!line.starts_with('#') && Contains(line, token)) {
-                m_Next = entry + 1;
-                return line;
-            }
-        }
-
-        // Token not found
-        m_Next = 0;
-        return std::nullopt;
-    }
-
-    // Find the next line containing the token; exits the program if the token is missing
-    std::string Find(std::string_view token) {
-        std::optional<std::string> line = Check(token);
-        if (!line) {
-            MissingTokenFailure(std::string(token).c_str(), m_FileName.c_str());
-        }
-        return line.value_or(std::string());
-    }
-
-    // Return the next trimmed line that is neither blank nor a comment; exits the program at the end of the file
-    std::string Next() {
-        while (m_Next < m_Lines.size()) {
-            std::string line = Trimmed(m_Lines[m_Next++]);
-            if (!line.empty() && !line.starts_with('#')) {
-                return line;
-            }
-        }
-
-        // Ran out of lines
-        EndOfFileFailure("GetNxtDataLine", m_FileName.c_str());
-        return {};
-    }
-
-private:
-    std::string m_FileName;               // Name of the file, used in error messages
-    std::vector<std::string> m_Lines;     // Lines of the file
-    std::size_t m_Next = 0;               // Index of the next line to search
-};
-
-/**************************************************************************************************************************************************************
-IsYes()
-
-Returns true if the second field of the line starts with "yes" (any case).
-**************************************************************************************************************************************************************/
-bool IsYes(const std::string& line) {
-    return ToLower(Field(line, 1)).starts_with("yes");
-}
-
 } // namespace
 
 
@@ -221,7 +73,7 @@ Algorithm::Algorithm() {
     UnmoveableString exeDirName = GetExeDirName();
 
     // Read the input file into memory
-    ConfigFile config(inFileName);
+    ConfigFile config(inFileName, "Algorithm::CTOR");
 
     /*
     --------------------------------------------------------------------------------------------------------------------------
@@ -790,6 +642,43 @@ void  Algorithm::TerminateWorkers() {
     for (int entryWorker = 1; entryWorker < numberOfMpiProcesses; entryWorker++) {
         SendWorkerContinue(entryWorker, false);
     }
+}
+
+/**************************************************************************************************************************************************************
+MPI Communication - ReceiveFinalReadySignals()
+
+Receives the ready signal that each secondary worker sends after it is told to terminate. TerminateWorkers() does not receive these signals, which is fine
+when the analysis ends, but leaves one waiting from every worker. If the workers are configured again for another phase of the analysis (such as the
+Levenberg-Marquardt phase of the PSO-GML hybrid), call this after TerminateWorkers() so that a stale signal is not mistaken for a worker that is ready for work.
+**************************************************************************************************************************************************************/
+void Algorithm::ReceiveFinalReadySignals() {
+
+    // Get the number of workers in the MPI space
+    int numberOfMpiProcesses;
+    MPI_Comm_size(MPI_COMM_WORLD, &numberOfMpiProcesses);
+
+    // Receive and discard the final ready signal of each secondary worker. Rank 0 is the primary worker and sends no signal.
+    for (int entryWorker = 1; entryWorker < numberOfMpiProcesses; entryWorker++) {
+        int workerValue;
+        MPI_Recv(&workerValue, 1, MPI_INT, entryWorker, tag_continue, MPI_COMM_WORLD, MPI_STATUS_IGNORE);
+    }
+}
+
+/**************************************************************************************************************************************************************
+MPI Communication - BroadcastToWorkers()
+
+Shares a yes/no decision of the primary worker with every secondary worker. This is the primary side of a broadcast: each secondary worker must call
+ModelWorker::ReceiveBroadcastFromPrimary() at the same point in its work, or the workers will wait indefinitely.
+
+Used by the PSO-GML hybrid so that the secondary workers know if a warm start skips the particle swarm phase.
+**************************************************************************************************************************************************************/
+void Algorithm::BroadcastToWorkers(bool value) {
+
+    // MPI has no bool type, so send the decision as an int
+    int flag = value ? 1 : 0;
+
+    // Send the decision from the primary worker (rank 0) to every secondary worker
+    MPI_Bcast(&flag, 1, MPI_INT, 0, MPI_COMM_WORLD);
 }
 
 /**************************************************************************************************************************************************************
@@ -1840,6 +1729,35 @@ void Algorithm::UpdateCache(const std::vector<std::vector<std::vector<double>>>&
     m_CacheObjectives = std::move(objectivesRestart);
     m_CacheMembers = std::move(parametersRestart);
 
+}
+
+
+/**************************************************************************************************************************************************************
+RestorePreviousSolves()
+
+Restores the record of the model solves made by a previous run, for use when warm starting. Reads the OstModel files of the previous run, then:
+- Sets the total number of solves, so that the solve count continues from the previous run.
+- Loads the solves into the cache. The cache is only checked if caching is enabled in the input file.
+Returns the number of solves made by each worker, which is passed to ConfigureWorkers() so that each worker continues its run numbering in its OstModel file
+instead of starting a new file header.
+**************************************************************************************************************************************************************/
+std::vector<int> Algorithm::RestorePreviousSolves() {
+
+    // Get the number of workers in the MPI space
+    int numberOfMpiProcesses;
+    MPI_Comm_size(MPI_COMM_WORLD, &numberOfMpiProcesses);
+
+    // Read the solves of each worker from its OstModel file
+    const std::vector<std::vector<std::vector<double>>> previousSolves = ReadWorkerFiles(numberOfMpiProcesses, m_bSolveOnPrimary);
+
+    // Continue the total solve count from the previous run
+    AdjustPrimaryCounts(previousSolves);
+
+    // Load the previous solves into the cache
+    UpdateCache(previousSolves);
+
+    // Return the solve count of each worker to the calling function
+    return AdjustSecondaryCounts(previousSolves);
 }
 
 

@@ -67,6 +67,9 @@ public:
 	void SetSolveCounter(int solves);
 	void SetObjectiveType(int type, int numberOfObjectives);
 
+	// Secondary worker communication made before a worker is configured
+	static bool ReceiveBroadcastFromPrimary();		// Receives a yes/no decision sent by Algorithm::BroadcastToWorkers()
+
 
 private:
 	IroncladString GetObjFuncCategory(double* pF, int nObj);

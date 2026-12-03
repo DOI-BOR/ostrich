@@ -102,6 +102,8 @@ public:
     void SetMultiObjective(int numberOfObjectives);                                 // Configure a multi-objective solution. Call before ConfigureWorkers().
     int GetNumberOfObjectives() { return m_NumObjectives; }                         // Gets the number of objectives returned by each solve
     void TerminateWorkers();                                                        // Terminate all workers
+    void ReceiveFinalReadySignals();                                                // Clears the ready signal each worker sends after it is terminated
+    void BroadcastToWorkers(bool value);                                            // Shares a yes/no decision with every worker (see ModelWorker::ReceiveBroadcastFromPrimary)
 
     // Warm restart functions
     void WarmStart();                                                                                         // Function to warm start from a previous solution
@@ -109,6 +111,7 @@ public:
     void AdjustPrimaryCounts(const std::vector<std::vector<std::vector<double>>>& previousSolves);            // Sets previous number of solves from log files
     std::vector<int> AdjustSecondaryCounts(const std::vector<std::vector<std::vector<double>>>& previousSolves); // Returns a vector for the solves per worker
     void UpdateCache(const std::vector<std::vector<std::vector<double>>>& previousSolves);                    // Updates solve cache information to prevent additional solves
+    std::vector<int> RestorePreviousSolves();                                                                 // Restores the solve counts and cache from the OstModel files of a previous run
 
     // Shared math functions across algorithm implmentations
     double CalculateConvergence(double median);                                     // Provides a standard function for calculating population convergence
