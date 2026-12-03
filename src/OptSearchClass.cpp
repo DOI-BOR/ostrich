@@ -1,692 +1,551 @@
-/******************************************************************************
-File     : OptSearchClass.cpp
-Author   : L. Shawn Matott
-Copyright: 2003, L. Shawn Matott
+/**************************************************************************************************************************************************************
 
-The OptSearchClass is used to perform one-dimensional searches for the optimum
-step size of a given search direction.
+One-dimensional line search used to compute the optimum step size along a given search direction. The minimum is first bracketed and then refined using
+either the Golden Section or Brent method. Parameter sets are evaluated through a user-supplied evaluator so that the search can be driven by the asynchronous
+MPI work-farming functionality provided by the Algorithm base class. Independent evaluations are submitted to the evaluator together so that they can be
+solved concurrently.
 
-Version History
-08-25-03    lsm   created file
-08-18-04    lsm   Added metrics collection and reporting, memory fragmentation
-                  fixes, Golden Section search modifications
-01-01-07    lsm   OptSearchClass now uses abstract model base class (ModelABC).
-******************************************************************************/
-#include <math.h>
-#include <string.h>
+**************************************************************************************************************************************************************/
 
-#include "ModelABC.h"
+// Include the class header
 #include "OptSearchClass.h"
-#include "ParameterGroup.h"
-#include "ParameterABC.h"
 
-#include "Utility.h"
-#include "WriteUtility.h"
-#include "Exception.h"
+// Golden section constants
+static const double gCGOLD2 = (0.5 * (3.00 - sqrt(5.00)));
+static const double gGOLD2 = (2.0 - (0.5 * (3.00 - sqrt(5.00))));
 
-const double gCGOLD=(0.5 * (3.00 - sqrt(5.00)));
-const double gGOLD=(2.0 - (0.5 * (3.00 - sqrt(5.00))));
-const int MaxBrentIters = 36;
-
-/******************************************************************************
+/**************************************************************************************************************************************************************
 CTOR
 
-Initializes everything using m_pModel input.
-******************************************************************************/
-OptSearchClass::OptSearchClass(ModelABC * pModel)
-{
-   int i;
+Initializes the line search. All settings are assigned default values and then the user input file is checked for overriding values.
+**************************************************************************************************************************************************************/
+OptSearchClass2::OptSearchClass2(ParameterGroup* pParamGroup, Evaluator evaluator) {
 
-   m_pModel = pModel;
-   m_NumParams = pModel->GetParamGroupPtr()->GetNumParams();
+    m_pParamGroup = pParamGroup;
+    m_Evaluate = evaluator;
+    m_NumParams = m_pParamGroup->GetNumParams();
+    m_Dir = std::vector<double>(m_NumParams, 0.00);
 
-   NEW_PRINT("double", m_NumParams);
-   m_pDir = new double[m_NumParams];
-   MEM_CHECK(m_pDir);
+    InitFromFile(GetInFileName());
 
-   NEW_PRINT("double", m_NumParams);
-   m_pStepPoint = new double[m_NumParams];
-   MEM_CHECK(m_pStepPoint);
+    IncCtorCount();
+}
 
-   NEW_PRINT("double", m_NumParams);
-   m_pAlphaPoint = new double[m_NumParams];
-   MEM_CHECK(m_pAlphaPoint);
-
-   NEW_PRINT("double", m_NumParams);
-   m_pStartPoint = new double[m_NumParams];
-   MEM_CHECK(m_pStartPoint);
-
-   NEW_PRINT("MinBracketStruct", 1);
-   m_pMinBrack = new MinBracketStruct;
-   MEM_CHECK(m_pMinBrack);
-
-   NEW_PRINT("MinPtStruct", 1);
-   m_pMinPt = new MinPtStruct;
-   MEM_CHECK(m_pMinPt);
-
-   m_Step = 0.00;
-   m_SearchConvVal = 1E-4;
-   m_BoundMinCount = 0;
-   m_GoldSectCount = 0;
-   m_BrentCount    = 0;
-   m_SearchType    = GSECT_SEARCH;
-   
-   //init. direction
-   for(i = 0; i < m_NumParams; i++)
-   {
-      m_pDir[i] = 0.00;
-   }/* end for() */
-
-   InitFromFile(GetInFileName());
-
-   IncCtorCount();
-}/* end CTOR */
-
-/******************************************************************************
+/**************************************************************************************************************************************************************
 Destroy()
 
-Frees up memory.
-******************************************************************************/
-void OptSearchClass::Destroy(void)
-{
-   delete [] m_pDir;
-   delete [] m_pStepPoint;
-   delete [] m_pAlphaPoint;
-   delete [] m_pStartPoint;
-   delete m_pMinBrack;
-   delete m_pMinPt;
+Free up memory used by the line search.
+**************************************************************************************************************************************************************/
+void OptSearchClass2::Destroy(void) {
 
-   IncDtorCount();
-}/* end Destroy() */
+    m_StartPoint.clear();
+    m_Dir.clear();
 
-/******************************************************************************
+    IncDtorCount();
+}
+
+/**************************************************************************************************************************************************************
 WriteMetrics()
 
-Reports on the setup of the Search Class and also various run-time metrics.
-******************************************************************************/
-void OptSearchClass::WriteMetrics(FILE * pFile)
-{
-   fprintf(pFile, "\nOne Dimensional Search Metrics\n");
-   fprintf(pFile, "Search Type          : ");
-   if(m_SearchType == GSECT_SEARCH){ fprintf(pFile, "Golden Section\n");}   
-   else{ fprintf(pFile, "Brent\n");}
-   fprintf(pFile, "Convergence Val      : %E\n", m_SearchConvVal);
-   fprintf(pFile, "Bound Min Evals      : %d\n", m_BoundMinCount);
-   fprintf(pFile, "Golden Section Evals : %d\n", m_GoldSectCount);
-   fprintf(pFile, "Brent Evals          : %d\n", m_BrentCount);
-}/* end WriteMetrics() */
+Reports on the setup of the line search and also various run-time metrics.
+**************************************************************************************************************************************************************/
+void OptSearchClass2::WriteMetrics(FILE* pFile) {
 
-/******************************************************************************
+    fprintf(pFile, "\nOne Dimensional Search Metrics\n");
+    fprintf(pFile, "Search Type          : ");
+    if (m_SearchType == SEARCH_GOLDEN_SECTION) { fprintf(pFile, "Golden Section\n"); }
+    else { fprintf(pFile, "Brent\n"); }
+    fprintf(pFile, "Convergence Val      : %E\n", m_SearchConvVal);
+    fprintf(pFile, "Bound Min Evals      : %d\n", m_BoundMinCount);
+    fprintf(pFile, "Golden Section Evals : %d\n", m_GoldSectCount);
+    fprintf(pFile, "Brent Evals          : %d\n", m_BrentCount);
+}
+
+/**************************************************************************************************************************************************************
 InitFromFile()
 
-Reads configuration parameters from input file.
-******************************************************************************/
-void OptSearchClass::InitFromFile(IroncladString pFileName)
-{
-   FILE * pFile;
-   char * line;
-   char tmp[DEF_STR_SZ];
+Reads the line search configuration from the input file.
+**************************************************************************************************************************************************************/
+void OptSearchClass2::InitFromFile(IroncladString pFileName) {
 
-   //read in configuration
-   pFile = fopen(pFileName, "r");
-   if(pFile == NULL) 
-   {
-      //couldn't open file, use defaults and log the error.
-      LogError(ERR_FILE_IO, "Couldn't open 1-D search config. file. Using Defaults");
-      return;
-   }/* end if() */   
+    FILE* pFile;
+    char* line;
+    char tmp[DEF_STR_SZ];
 
-   //make sure correct tokens are present
-   if(CheckToken(pFile, "Begin1dSearch", pFileName) == true)
-   {
-      FindToken(pFile, "End1dSearch", pFileName);
-      rewind(pFile);
+    // Read in the configuration
+    pFile = fopen(pFileName, "r");
+    if (pFile == NULL) {
+        // Couldn't open file, use defaults and log the error
+        LogError(ERR_FILE_IO, "Couldn't open 1-D search config. file. Using Defaults");
+        return;
+    }
 
-      FindToken(pFile, "Begin1dSearch", pFileName);
-      line = GetNxtDataLine(pFile, pFileName);
-      while(strstr(line, "End1dSearch") == NULL)
-      {
-         if(strstr(line, "1dSearchConvergeVal") != NULL)
-         {
-            sscanf(line, "%s %lf", tmp, &m_SearchConvVal);
-         }/*end if() */         
-         else if(strstr(line, "1dSearchMethod") != NULL)
-         {
-            MyStrLwr(line);
-            if(strstr(line, "brent") != NULL)
-            {
-               m_SearchType = BRENT_SEARCH;
+    // Make sure the correct tokens are present
+    if (CheckToken(pFile, "Begin1dSearch", pFileName) == true) {
+        // Identify the end of the block
+        FindToken(pFile, "End1dSearch", pFileName);
+        rewind(pFile);
+
+        // Import data starting from the beginning of the block
+        FindToken(pFile, "Begin1dSearch", pFileName);
+        line = GetNxtDataLine(pFile, pFileName);
+
+        while (strstr(line, "End1dSearch") == NULL) {
+            if (strstr(line, "1dSearchConvergeVal") != NULL) {
+                // Set the convergence value
+                sscanf(line, "%s %lf", tmp, &m_SearchConvVal);
             }
-            else if(strstr(line, "goldensection") != NULL)
-            {
-               m_SearchType = GSECT_SEARCH;
+            else if (strstr(line, "1dSearchMethod") != NULL) {
+                // Set the search method
+                MyStrLwr(line);
+                if (strstr(line, "brent") != NULL) { m_SearchType = SEARCH_BRENT; }
+                else if (strstr(line, "goldensection") != NULL) { m_SearchType = SEARCH_GOLDEN_SECTION; }
+                else {
+                    strcpy(tmp, "Unknown Search Method");
+                    LogError(ERR_FILE_IO, tmp);
+                }
             }
-            else
-            {
-               strcpy(tmp, "Unknown Search Method");
-               LogError(ERR_FILE_IO, tmp);
+            else {
+                sprintf(tmp, "Unknown token: %s", line);
+                LogError(ERR_FILE_IO, tmp);
             }
-         }
-         else
-         {
-            sprintf(tmp, "Unknown token: %s", line);
-            LogError(ERR_FILE_IO, tmp);
-         }/* end else() */
-         line = GetNxtDataLine(pFile, pFileName);
-      } /* end while() */
-   }/* end if() */   
 
-   fclose(pFile);
-}/* end InitFromFile() */
+            // Get the next line
+            line = GetNxtDataLine(pFile, pFileName);
+        }
+    }
 
-/******************************************************************************
+    fclose(pFile);
+}
+
+/**************************************************************************************************************************************************************
+CreateAlphaPoint()
+
+Creates the parameter set located a step size of <alpha> along the search direction from the start point. Any parameter that steps out of its bounds is
+moved half the distance to the violated bound.
+**************************************************************************************************************************************************************/
+std::vector<double> OptSearchClass2::CreateAlphaPoint(double alpha) {
+
+    std::vector<double> point = m_StartPoint;
+
+    for (int entryParameter = 0; entryParameter < m_NumParams; entryParameter++) {
+        double oldValue = point[entryParameter];
+        point[entryParameter] = oldValue + alpha * m_Dir[entryParameter];
+
+        // If it's out of bounds, move half the distance to upr/lwr
+        double upr = m_pParamGroup->GetParamPtr(entryParameter)->GetUpperBoundTransformed();
+        double lwr = m_pParamGroup->GetParamPtr(entryParameter)->GetLowerBoundTransformed();
+        if (point[entryParameter] > upr) { point[entryParameter] = (upr + oldValue) / 2.00; }
+        if (point[entryParameter] < lwr) { point[entryParameter] = (oldValue + lwr) / 2.00; }
+    }
+
+    return point;
+}
+
+/**************************************************************************************************************************************************************
 CalcF()
 
-Compute objective function, using a step size of <alpha>.
+Computes the objective function for each of the step sizes in <alphas>. The step sizes are evaluated together. If a better minimum than fmin is found, fmin
+and xmin are replaced with the new minimum value and corresponding parameter values (in the order of the step sizes).
+**************************************************************************************************************************************************************/
+std::vector<double> OptSearchClass2::CalcF(std::vector<double> alphas, double& fmin, std::vector<double>& xmin) {
 
-NOTE: After completion of the calculation, the model is NOT rerun 
-at the initial location, therefore this routine will leave the system in an 
-inconsistent state. Routines that call CalcF() must handle the restoration of 
-the system.
+    // Create the parameter sets for each step size
+    std::vector<std::vector<double>> points;
+    for (int entryAlpha = 0; entryAlpha < (int)alphas.size(); entryAlpha++) {
+        points.push_back(CreateAlphaPoint(alphas[entryAlpha]));
+    }
 
-If a better minimum than fmin is found, fmin and xmin are replaced with the
-new minimum value and corresponding parameter values.
-******************************************************************************/
-double OptSearchClass::CalcF(double alpha, double * fmin, double * xmin)
-{
-   ParameterGroup * pGroup;
-   double upr, lwr, Finit;
-   int i;
-   double F, old_pi;
+    // Evaluate the parameter sets
+    std::vector<double> objectives = m_Evaluate(points);
 
-   //backup initial location of design point
-   pGroup = m_pModel->GetParamGroupPtr();
-   pGroup->ReadParams(m_pStartPoint);
-   Finit = m_pModel->GetObjectiveFunctionValue();
-   pGroup->ReadParams(m_pAlphaPoint);
-   
-   /*---------------------------------------------------------
-   Adjust each design parameter by step size, taking care to
-   avoid stepping out of the side constraints of any given
-   parameter
-   ---------------------------------------------------------*/
-   for(i = 0; i < m_NumParams; i++)
-   {
-      old_pi = m_pAlphaPoint[i];
+    // Update the optimal, if appropriate
+    for (int entryAlpha = 0; entryAlpha < (int)alphas.size(); entryAlpha++) {
+        if (objectives[entryAlpha] < fmin) {
+            fmin = objectives[entryAlpha];
+            xmin = points[entryAlpha];
+        }
+    }
 
-      m_pAlphaPoint[i] = m_pAlphaPoint[i] + alpha * m_pDir[i];
+    return objectives;
+}
 
-      //if it's out of bounds, move half the distance to upr/lwr
-      upr = pGroup->GetParamPtr(i)->GetUpperBoundTransformed();
-      lwr = pGroup->GetParamPtr(i)->GetLowerBoundTransformed();
-      if(m_pAlphaPoint[i] > upr)
-	  {
-		  m_pAlphaPoint[i] = (upr+old_pi)/2.00;
-	  }
-      if(m_pAlphaPoint[i] < lwr)
-	  {
-		  m_pAlphaPoint[i] = (old_pi+lwr)/2.00;
-	  }
-   }
-   //run model at new location
-   pGroup->WriteParams(m_pAlphaPoint);
-   F = m_pModel->Execute();
-   /* update optimal, if appropriate */
-   if(F < *fmin)
-   {
-	   *fmin = F;
-	   pGroup->ReadParams(xmin);
-   }
+/**************************************************************************************************************************************************************
+CalcF()
 
-   //semi-restore model (for next time around)
-   pGroup->WriteParams(m_pStartPoint);
-   m_pModel->SetObjFuncVal(Finit);
+Computes the objective function for a single step size of <alpha>.
+**************************************************************************************************************************************************************/
+double OptSearchClass2::CalcF(double alpha, double& fmin, std::vector<double>& xmin) {
 
-   return F;
-}/* end CalcF() */
+    std::vector<double> alphas = { alpha };
+    return CalcF(alphas, fmin, xmin)[0];
+}
 
-/******************************************************************************
+/**************************************************************************************************************************************************************
 CalcStepSize()
 
-Compute the optimum step size in the direction given by <pDir>.
+Computes the optimum step size in the direction given by <direction>, starting from <startPoint> (which has an objective of <startObjective>). If a better
+minimum than fmin is found, fmin and xmin are replaced with the new minimum value and corresponding parameter values.
+**************************************************************************************************************************************************************/
+double OptSearchClass2::CalcStepSize(std::vector<double> startPoint, double startObjective, std::vector<double> direction, double& fmin,
+                                     std::vector<double>& xmin) {
 
-If a better minimum than fmin is found, fmin and xmin are replaced with the
-new minimum value and corresponding parameter values.
-******************************************************************************/
-double OptSearchClass::CalcStepSize(Unchangeable1DArray pDir, double * fmin, double * xmin)
-{   
-   int i;
-   MinBracketStruct * pMbrak;
-   MinPtStruct * pMin;
-   double Finit, Fcur;
+    // Store the current setting and direction
+    m_StartPoint = startPoint;
+    m_StartObjective = startObjective;
+    m_Dir = direction;
 
-   //store current setting
-   m_pModel->GetParamGroupPtr()->ReadParams(m_pStepPoint);
-   Finit = m_pModel->GetObjectiveFunctionValue();
+    // Bound the minimum
+    Bracket bracket = BracketMinimum(-1.00, 1.00, fmin, xmin);
 
-   //store direction
-   for(i = 0; i < m_NumParams; i++)
-   {
-      m_pDir[i] = pDir[i];
-   }/* end for() */
-   
-   //bound minimum
-   pMbrak = BracketMinimum(-1.00, 1.00, fmin, xmin);
+    // Refine the minimum
+    MinimumPoint minimum;
+    if (m_SearchType == SEARCH_GOLDEN_SECTION) { minimum = GoldSect(bracket, fmin, xmin); }
+    else { minimum = Brent(bracket, fmin, xmin); }
 
-   /* Golden Section Method */
-   if(m_SearchType == GSECT_SEARCH){ pMin = GoldSect(pMbrak, fmin, xmin);}
-   /* Brents method */
-   else{ pMin = Brent(pMbrak, fmin, xmin);}
+    return minimum.x;
+}
 
-   m_Step = pMin->x;   
-
-   //restore initial setting, ensuring that model is consistent
-   m_pModel->GetParamGroupPtr()->WriteParams(m_pStepPoint);
-   Fcur = m_pModel->Execute();
-   m_BoundMinCount++;
-   //check model consistency
-   if(Fcur != Finit)
-   {
-      LogError(ERR_MODL_EXE, "CalcStepSize() caused model to be inconsistent");
-   }
-   
-   return (m_Step);
-}/* CalcStepSize() */
-
-/******************************************************************************
+/**************************************************************************************************************************************************************
 BracketMinimum()
 
-Brackets the minimum using a standard Golden Section algorithm. 
+Brackets the minimum using a standard Golden Section algorithm. The two initial step sizes are evaluated together.
 
-Returns: a MinBracket structure containing points a, b and c along with f(a),
-f(b), and f(c).
-
-If a better minimum than fmin is found, fmin and xmin are replaced with the
+Returns a bracket containing points a, b and c along with f(a), f(b), and f(c). If a better minimum than fmin is found, fmin and xmin are replaced with the
 new minimum value and corresponding parameter values.
-******************************************************************************/
-MinBracketStruct * OptSearchClass::BracketMinimum(double a, double b, double * fmin, double * xmin)
-{
-   double ulim, u, r, q, fu, dum, Fcur, denom;
-   double fa, fb, c, fc;
+**************************************************************************************************************************************************************/
+OptSearchClass2::Bracket OptSearchClass2::BracketMinimum(double a, double b, double& fmin, std::vector<double>& xmin) {
 
-   //initial values
-   Fcur = m_pModel->GetObjectiveFunctionValue();
+    double ulim, u, r, q, fu, dum, denom;
+    double fa, fb, c, fc;
 
-   a = LimitStepSize(a, m_pDir);
-   fa = CalcF(a, fmin, xmin);
-   m_BoundMinCount++;   
+    // Initial values
+    double Fcur = m_StartObjective;
 
-   b = LimitStepSize(b, m_pDir);
-   fb = CalcF(b, fmin, xmin);
-   m_BoundMinCount++;  
-   
-   if(fb >  fa) //switch roles of a and b
-   {
-     dum = a;
-     a = b;
-     b = dum;
+    // Evaluate the two initial step sizes together
+    a = LimitStepSize(a);
+    b = LimitStepSize(b);
+    std::vector<double> initial = CalcF(std::vector<double>{ a, b }, fmin, xmin);
+    fa = initial[0];
+    fb = initial[1];
+    m_BoundMinCount += 2;
 
-     dum = fa;
-     fa = fb;
-     fb = dum;
-   }/* end if() */
+    if (fb > fa) {
+        // Switch roles of a and b
+        dum = a; a = b; b = dum;
+        dum = fa; fa = fb; fb = dum;
+    }
 
-   //check to see if initial fb and fa already bracket a minimum
-   if((fb >= Fcur) && (fa >= Fcur))
-   {
-      c = b;
-      fc = fb;
-      b = 0.00;
-      fb = Fcur;
-   }/* end if() */
-   else
-   {
-      c = b + (gGOLD * (b - a));
-	  c = LimitStepSize(c, m_pDir);
-      fc = CalcF(c, fmin, xmin);
-      m_BoundMinCount++;
+    // Check to see if initial fb and fa already bracket a minimum
+    if ((fb >= Fcur) && (fa >= Fcur)) {
+        c = b;
+        fc = fb;
+        b = 0.00;
+        fb = Fcur;
+    }
+    else {
+        c = b + (gGOLD2 * (b - a));
+        c = LimitStepSize(c);
+        fc = CalcF(c, fmin, xmin);
+        m_BoundMinCount++;
 
-      while(fb > fc)
-      {
-         r = (b - a)*(fb - fc);
-         q = (b - c)*(fb - fa);
-         denom = MyMax(fabs(q-r),NEARLY_ZERO);
-         if((q-r) < 0) denom = -denom;
-         u = (b) - ((b - c)*q - (b - a)*r)/(2.0*denom);
-         ulim = b + 100*(c - b);
-         //test various possibilities
-         if((b - u)*(u - c) > 0.0)
-         {
-			u = LimitStepSize(u, m_pDir);
-            fu = CalcF(u, fmin, xmin);
-            m_BoundMinCount++;
+        while (fb > fc) {
+            r = (b - a) * (fb - fc);
+            q = (b - c) * (fb - fa);
+            denom = MyMax(fabs(q - r), NEARLY_ZERO);
+            if ((q - r) < 0) denom = -denom;
+            u = (b) - ((b - c) * q - (b - a) * r) / (2.0 * denom);
+            ulim = b + 100 * (c - b);
 
-            if(fu <= fc) //min. between b and c
-            {
-               a = b;
-               b = u;
-               fa = fb;
-               fb = fu;
-               break;
-            }/* end if() */
-            else if(fu >= fb) //min. between a and u
-            {
-               c = u;
-               fc = fu;
-               break;
-            } /* end else if() */
-            u = (c) + gGOLD*(c - b);
-			u = LimitStepSize(u, m_pDir);
-            fu = CalcF(u, fmin, xmin);
-            m_BoundMinCount++;
-         }/* end if() */
-         else if((c - u)*(u - ulim) > 0.0)
-         {
-			u = LimitStepSize(u, m_pDir);
-            fu = CalcF(u, fmin, xmin);
-            m_BoundMinCount++;
-            if(fu < fc)
-            {
-               dum = c + gGOLD*(c-b);
-               b = c;
-               c = u;
-               u = dum;
+            // Test various possibilities
+            if ((b - u) * (u - c) > 0.0) {
+                u = LimitStepSize(u);
+                fu = CalcF(u, fmin, xmin);
+                m_BoundMinCount++;
 
-               dum = CalcF(u, fmin, xmin);
-               fb = fc;
-               fc = fu;
-               fu = dum;
+                if (fu <= fc) {
+                    // Minimum between b and c
+                    a = b;
+                    b = u;
+                    fa = fb;
+                    fb = fu;
+                    break;
+                }
+                else if (fu >= fb) {
+                    // Minimum between a and u
+                    c = u;
+                    fc = fu;
+                    break;
+                }
+                u = (c) + gGOLD2 * (c - b);
+                u = LimitStepSize(u);
+                fu = CalcF(u, fmin, xmin);
+                m_BoundMinCount++;
+            }
+            else if ((c - u) * (u - ulim) > 0.0) {
+                u = LimitStepSize(u);
+                fu = CalcF(u, fmin, xmin);
+                m_BoundMinCount++;
+                if (fu < fc) {
+                    dum = c + gGOLD2 * (c - b);
+                    b = c;
+                    c = u;
+                    u = dum;
 
-               m_BoundMinCount++;
-            }/* end if() */
-         }/* end else if() */
-         else if((u - ulim)*(ulim - c) >= 0.0)
-         {
-            u = ulim;
-			u = LimitStepSize(u, m_pDir);
-            fu = CalcF(u, fmin, xmin);
-            m_BoundMinCount++;
-         }/* end else if() */
-         else
-         {
-            u = (c) + gGOLD*(c - b);
-			u = LimitStepSize(u, m_pDir);
-            fu = CalcF(u, fmin, xmin);
-            m_BoundMinCount++;
-         }/* end else() */         
-         a = b;
-         b = c;
-         c = u;
+                    dum = CalcF(u, fmin, xmin);
+                    fb = fc;
+                    fc = fu;
+                    fu = dum;
 
-         fa = fb;
-         fb = fc;
-         fc = fu;
-      }/* end while() */
-   } /* end else() */
+                    m_BoundMinCount++;
+                }
+            }
+            else if ((u - ulim) * (ulim - c) >= 0.0) {
+                u = ulim;
+                u = LimitStepSize(u);
+                fu = CalcF(u, fmin, xmin);
+                m_BoundMinCount++;
+            }
+            else {
+                u = (c) + gGOLD2 * (c - b);
+                u = LimitStepSize(u);
+                fu = CalcF(u, fmin, xmin);
+                m_BoundMinCount++;
+            }
+            a = b;
+            b = c;
+            c = u;
 
-   m_pMinBrack->a = a;
-   m_pMinBrack->b = b;
-   m_pMinBrack->c = c;
-   m_pMinBrack->fa = fa;
-   m_pMinBrack->fb = fb;
-   m_pMinBrack->fc = fc;
-      
-   return m_pMinBrack;
-}/* end BracketMinimum() */
+            fa = fb;
+            fb = fc;
+            fc = fu;
+        }
+    }
 
-/******************************************************************************
+    Bracket bracket;
+    bracket.a = a;
+    bracket.b = b;
+    bracket.c = c;
+    bracket.fa = fa;
+    bracket.fb = fb;
+    bracket.fc = fc;
+
+    return bracket;
+}
+
+/**************************************************************************************************************************************************************
 GoldSect()
 
-Calculate the minimum using the golden section method, as described by 
-Vanderplaats (page 57-60).
+Calculates the minimum using the golden section method, as described by Vanderplaats (page 57-60). The two initial interior points are evaluated together.
 
-Returns location of the min. point.
+Returns the location of the minimum point. If a better minimum than fmin is found, fmin and xmin are replaced with the new minimum value and corresponding
+parameter values.
+**************************************************************************************************************************************************************/
+OptSearchClass2::MinimumPoint OptSearchClass2::GoldSect(Bracket bracket, double& fmin, std::vector<double>& xmin) {
 
-If a better minimum than minf is found, minf and minp are replaced with the
-new minimum value and corresponding parameter values.
-******************************************************************************/
-MinPtStruct * OptSearchClass::GoldSect(MinBracketStruct * pBrack, double * minf, double * minp)
-{   
-   double x1, x2, F1, F2, xL, xU, Fmin, xmin;
-   int i, its;
+    double x1, x2, F1, F2, xL, xU, Fbest, xbest;
 
-   //determine initial min
-   Fmin = pBrack->fa; xmin = pBrack->a;
-   if(Fmin > pBrack->fb){ Fmin = pBrack->fb; xmin = pBrack->b;}
-   if(Fmin > pBrack->fc){ Fmin = pBrack->fc; xmin = pBrack->c;}
+    // Determine the initial minimum
+    Fbest = bracket.fa; xbest = bracket.a;
+    if (Fbest > bracket.fb) { Fbest = bracket.fb; xbest = bracket.b; }
+    if (Fbest > bracket.fc) { Fbest = bracket.fc; xbest = bracket.c; }
 
-   xL = pBrack->a;   
-   xU = pBrack->c;   
+    xL = bracket.a;
+    xU = bracket.c;
 
-   /*---------------------------------------------------------------------
-   Calculate the number of iterations required to reduce the initial width
-   to the desired convergence value.
-   ---------------------------------------------------------------------*/
-   its = (int)((log10(m_SearchConvVal/fabs(xL-xU))/log10(1.00-gCGOLD)) + 1.00);
+    // Calculate the number of iterations required to reduce the initial width to the desired convergence value
+    int its = 0;
+    double width = fabs(xL - xU);
+    if (width > m_SearchConvVal) {
+        its = (int)((log10(m_SearchConvVal / width) / log10(1.00 - gCGOLD2)) + 1.00);
+    }
 
-   Write1dSearch(WRITE_GSECT, its+2);
-   x1 = ((1.00 - gCGOLD) * xL) + (gCGOLD * xU);
-   x1 = LimitStepSize(x1, m_pDir);
-   F1 = CalcF(x1, minf, minp);
-   if(Fmin > F1){ Fmin = F1; xmin = x1;}
-   m_GoldSectCount++;
-   Write1dSearch(1, 0);
+    Write1dSearch2(WRITE_GSECT, its + 2);
 
-   x2 = ((1.00 - gCGOLD) * xU) + (gCGOLD * xL);
-   x2 = LimitStepSize(x2, m_pDir);
-   F2 = CalcF(x2, minf, minp);
-   if(Fmin > F2){ Fmin = F2; xmin = x2;}
-   m_GoldSectCount++;
-   Write1dSearch(2, 0);
-      
-   //Golden Section iteration   
-   for(i = 0; i < its; i++)
-   {
-      Write1dSearch(i+3, 0);
-      if(F1 > F2)
-      {
-         xL = x1;
-         x1 = x2;
-         F1 = F2;
-         x2 = ((1.00 - gCGOLD) * xU) + (gCGOLD * xL);
-		 x2 = LimitStepSize(x2, m_pDir);
-         F2 = CalcF(x2, minf, minp);
-         if(Fmin > F2){ Fmin = F2; xmin = x2;}
-         m_GoldSectCount++;
-      }/* end if() */
-      else /* (F2 > F1) */
-      {
-         xU = x2;
-         x2 = x1;
-         F2 = F1;
-         x1 = ((1.00 - gCGOLD) * xL) + (gCGOLD * xU);
-		 x1 = LimitStepSize(x1, m_pDir);
-         F1 = CalcF(x1, minf, minp);
-         if(Fmin > F1){ Fmin = F1; xmin = x1;}
-         m_GoldSectCount++;      
-      }/* end else() */
-   }/* end while() */
-         
-   m_pMinPt->x  = xmin; 
-   m_pMinPt->fx = Fmin;
+    // Evaluate the two initial interior points together
+    x1 = ((1.00 - gCGOLD2) * xL) + (gCGOLD2 * xU);
+    x1 = LimitStepSize(x1);
+    x2 = ((1.00 - gCGOLD2) * xU) + (gCGOLD2 * xL);
+    x2 = LimitStepSize(x2);
+    std::vector<double> initial = CalcF(std::vector<double>{ x1, x2 }, fmin, xmin);
+    F1 = initial[0];
+    F2 = initial[1];
+    if (Fbest > F1) { Fbest = F1; xbest = x1; }
+    if (Fbest > F2) { Fbest = F2; xbest = x2; }
+    m_GoldSectCount += 2;
+    Write1dSearch2(1, 0);
+    Write1dSearch2(2, 0);
 
-   Write1dSearch(WRITE_ENDED, 0);   
-   return m_pMinPt;
-}/* end GoldSect() */
+    // Golden Section iteration
+    for (int entryIteration = 0; entryIteration < its; entryIteration++) {
+        Write1dSearch2(entryIteration + 3, 0);
+        if (F1 > F2) {
+            xL = x1;
+            x1 = x2;
+            F1 = F2;
+            x2 = ((1.00 - gCGOLD2) * xU) + (gCGOLD2 * xL);
+            x2 = LimitStepSize(x2);
+            F2 = CalcF(x2, fmin, xmin);
+            if (Fbest > F2) { Fbest = F2; xbest = x2; }
+            m_GoldSectCount++;
+        }
+        else {
+            xU = x2;
+            x2 = x1;
+            F2 = F1;
+            x1 = ((1.00 - gCGOLD2) * xL) + (gCGOLD2 * xU);
+            x1 = LimitStepSize(x1);
+            F1 = CalcF(x1, fmin, xmin);
+            if (Fbest > F1) { Fbest = F1; xbest = x1; }
+            m_GoldSectCount++;
+        }
+    }
 
-/******************************************************************************
+    MinimumPoint minimum;
+    minimum.x = xbest;
+    minimum.fx = Fbest;
+
+    Write1dSearch2(WRITE_ENDED, 0);
+    return minimum;
+}
+
+/**************************************************************************************************************************************************************
 Brent()
 
-Finds the minimum, given the bracketing triplet stored in MinBracketStruct arg.
-Uses the well-known Brent's method. 
+Finds the minimum, given the bracketing triplet, using the well-known Brent's method. Reverts to the Golden Section method if the maximum number of iterations
+is exceeded or the search stalls on the first iteration.
 
-Returns: a MinPtStruct containing the mininum point and the value of the 
-objective function at that point.
-
-If a better minimum than minf is found, minf and minp are replaced with the
+Returns the minimum point and the value of the objective function at that point. If a better minimum than fmin is found, fmin and xmin are replaced with the
 new minimum value and corresponding parameter values.
-******************************************************************************/
-MinPtStruct * OptSearchClass::Brent(MinBracketStruct * pBrack, double * minf, double * minp)
-{
-   int iter;
-   double ax, bx, cx, tol, xmin, fmin;
-   double a,b,d,etemp,fu,fv,fw,fx,p,q,r,tol1,tol2,u,v,w,x,xm;
-   double e=0.0;
+**************************************************************************************************************************************************************/
+OptSearchClass2::MinimumPoint OptSearchClass2::Brent(Bracket bracket, double& fmin, std::vector<double>& xmin) {
 
-   ax = pBrack->a;
-   bx = pBrack->b;
-   cx = pBrack->c;
-   tol = m_SearchConvVal;
+    int iter;
+    double ax, bx, cx, tol, xbest = 0.00, fbest = 0.00;
+    double a, b, d = 0.00, etemp, fu, fv, fw, fx, p, q, r, tol1, tol2, u, v, w, x, xm;
+    double e = 0.0;
 
-   if(ax < cx){ a = ax;} else { a = cx;}
-   if(ax > cx){ b = ax;} else { b = cx;}
-   x=w=v=bx;
-   fw=fv=fx=pBrack->fb;   
+    ax = bracket.a;
+    bx = bracket.b;
+    cx = bracket.c;
+    tol = m_SearchConvVal;
 
-   Write1dSearch(WRITE_BRENT, MaxBrentIters);
-   for(iter = 1; iter <= MaxBrentIters; iter++)
-   {
-      Write1dSearch(iter, 0);
-      xmin = x;
-      fmin = fx;
+    if (ax < cx) { a = ax; } else { a = cx; }
+    if (ax > cx) { b = ax; } else { b = cx; }
+    x = w = v = bx;
+    fw = fv = fx = bracket.fb;
 
-      xm = 0.5*(a + b);
-      tol1 = tol*fabs(x) + NEARLY_ZERO;
-      tol2 = 2.0*tol1;
-      if(fabs(x - xm) <= (tol2 - 0.5*(b - a)))
-      {
-         //converged on minimum, so break out of for loop...
-         break;
-      }/* end if() */
-      if(fabs(e) > tol1)
-      {
-         r = (x - w)*(fx - fv);
-         q = (x - v)*(fx - fw);
-         p = (x - v)*q - (x - w)*r;
-         q = 2.0*(q - r);
-         if(q > 0.0){p = -p;}
-         q = fabs(q);
-         etemp = e;
-         e = d;
-         if(fabs(p) >= fabs(0.5*q*etemp) || p <= q*(a-x) || p >= q*(b - x))
-         {  
-            if(x >= xm){e = (a - x);} else {e = (b - x);} 
-            d = gCGOLD * e;            
-         }/* end if() */
-         else
-         {
-            d = p/q;
-            u = x + d;
-            if(u - a < tol2 || b - u < tol2) 
-            {
-               if((xm - x) < 0) d = -fabs(tol1);
-               else d = fabs(tol1);
+    Write1dSearch2(WRITE_BRENT, m_MaxBrentIters);
+    for (iter = 1; iter <= m_MaxBrentIters; iter++) {
+        Write1dSearch2(iter, 0);
+        xbest = x;
+        fbest = fx;
+
+        xm = 0.5 * (a + b);
+        tol1 = tol * fabs(x) + NEARLY_ZERO;
+        tol2 = 2.0 * tol1;
+        if (fabs(x - xm) <= (tol2 - 0.5 * (b - a))) {
+            // Converged on minimum, so break out of the loop
+            break;
+        }
+        if (fabs(e) > tol1) {
+            r = (x - w) * (fx - fv);
+            q = (x - v) * (fx - fw);
+            p = (x - v) * q - (x - w) * r;
+            q = 2.0 * (q - r);
+            if (q > 0.0) { p = -p; }
+            q = fabs(q);
+            etemp = e;
+            e = d;
+            if (fabs(p) >= fabs(0.5 * q * etemp) || p <= q * (a - x) || p >= q * (b - x)) {
+                if (x >= xm) { e = (a - x); } else { e = (b - x); }
+                d = gCGOLD2 * e;
             }
-         }/* end else() */
-      }/* end if() */      
-      else
-      {  
-         if(x >= xm){e = (a - x);} else {e = (b - x);}       
-         d = gCGOLD * e;                  
-      }
-      if(fabs(d) >= tol1)
-      { 
-         u = x + d;
-      } 
-      else
-      {
-         if(d >= 0)
-         {
-            u = x + tol1;
-         }
-         else
-         {
-            u = x - tol1;
-         }
-      }
+            else {
+                d = p / q;
+                u = x + d;
+                if (u - a < tol2 || b - u < tol2) {
+                    if ((xm - x) < 0) d = -fabs(tol1);
+                    else d = fabs(tol1);
+                }
+            }
+        }
+        else {
+            if (x >= xm) { e = (a - x); } else { e = (b - x); }
+            d = gCGOLD2 * e;
+        }
+        if (fabs(d) >= tol1) {
+            u = x + d;
+        }
+        else {
+            if (d >= 0) { u = x + tol1; }
+            else { u = x - tol1; }
+        }
 
-	   u = LimitStepSize(u, m_pDir); //prevent step size from exceeding parameter bounds
-      fu = CalcF(u, minf, minp);
-      m_BrentCount++;
-      
-      if(fu == fx){ break;} //multi-modal?
-      if(fu < fx) //found a better minimum
-      {
-         if(u >= x){a = x;} else {b = x;}
-         v = w;
-         w = x;
-         x = u;
+        // Prevent step size from exceeding parameter bounds
+        u = LimitStepSize(u);
+        fu = CalcF(u, fmin, xmin);
+        m_BrentCount++;
 
-         fv = fw;
-         fw = fx;
-         fx = fu;
-      }/* end if() */
-      else
-      {
-         if(u < x){a = u;} else{b = u;}
-         if(fu <= fw || w == x)
-         {
+        if (fu == fx) { break; } // Multi-modal?
+        if (fu < fx) {
+            // Found a better minimum
+            if (u >= x) { a = x; } else { b = x; }
             v = w;
-            w = u;
+            w = x;
+            x = u;
+
             fv = fw;
-            fw = fu;
-         }/* end if() */
-         else if(fu <= fv || v == x || v == w)
-         {
-            v = u;
-            fv = fu;            
-         }/* end else if() */
-      }/* end else() */
-   }/* end for() */
+            fw = fx;
+            fx = fu;
+        }
+        else {
+            if (u < x) { a = u; } else { b = u; }
+            if (fu <= fw || w == x) {
+                v = w;
+                w = u;
+                fv = fw;
+                fw = fu;
+            }
+            else if (fu <= fv || v == x || v == w) {
+                v = u;
+                fv = fu;
+            }
+        }
+    }
 
-   //if we exceed the max. iterations or stalled at first iteration, revert to trusty Golden Section method
-   if((iter > MaxBrentIters) || (iter == 1))
-   { 
-      Write1dSearch(WRITE_SWTCH, 0);
-      m_pMinPt = GoldSect(pBrack, minf, minp);
-   }
-   else
-   {
-      Write1dSearch(WRITE_ENDED, 0);
-      m_pMinPt->x  = xmin;
-      m_pMinPt->fx = fmin;
-   }
-   
-   return m_pMinPt;
-} /* end Brent() */
+    // If we exceed the max. iterations or stalled at first iteration, revert to the trusty Golden Section method
+    if ((iter > m_MaxBrentIters) || (iter == 1)) {
+        Write1dSearch2(WRITE_SWTCH, 0);
+        return GoldSect(bracket, fmin, xmin);
+    }
 
-/******************************************************************************
+    Write1dSearch2(WRITE_ENDED, 0);
+    MinimumPoint minimum;
+    minimum.x = xbest;
+    minimum.fx = fbest;
+    return minimum;
+}
+
+/**************************************************************************************************************************************************************
 LimitStepSize()
 
-Prevents step size from exceeding parameter bounds.
+Prevents the step size from exceeding parameter bounds.
 
-Returns: The largest allowable step size given the parameter bounds and the
-search directions.
-******************************************************************************/
-double OptSearchClass::LimitStepSize(double alpha, double * pDir)
-{
-   int i;
-   double upr, lwr, pi, opi;
+Returns the largest allowable step size given the parameter bounds and the search direction.
+**************************************************************************************************************************************************************/
+double OptSearchClass2::LimitStepSize(double alpha) {
 
-   /*---------------------------------------------------------
-   Check each design parameter to see if it can accommodate
-   the given step size.
-   ---------------------------------------------------------*/
-   for(i = 0; i < m_NumParams; i++)
-   {
-      opi = m_pModel->GetParamGroupPtr()->GetParamPtr(i)->GetEstimatedValueTransformed();
-	  pi = opi + alpha * pDir[i];
-      //if it's out of bounds, move half the distance to upr/lwr
-      upr = m_pModel->GetParamGroupPtr()->GetParamPtr(i)->GetUpperBoundTransformed();
-      lwr = m_pModel->GetParamGroupPtr()->GetParamPtr(i)->GetLowerBoundTransformed();
-      if(pi > upr)
-	  {
-         alpha = (upr - opi)/pDir[i];
-	  }
-      if(pi < lwr)
-	  {
-         alpha = (lwr - opi)/pDir[i];
-	  }
-   }
-   return alpha;
-}/* end LimitStepSize() */
+    // Check each design parameter to see if it can accommodate the given step size
+    for (int entryParameter = 0; entryParameter < m_NumParams; entryParameter++) {
+        double opi = m_StartPoint[entryParameter];
+        double pi = opi + alpha * m_Dir[entryParameter];
+
+        double upr = m_pParamGroup->GetParamPtr(entryParameter)->GetUpperBoundTransformed();
+        double lwr = m_pParamGroup->GetParamPtr(entryParameter)->GetLowerBoundTransformed();
+        if (pi > upr) { alpha = (upr - opi) / m_Dir[entryParameter]; }
+        if (pi < lwr) { alpha = (lwr - opi) / m_Dir[entryParameter]; }
+    }
+
+    return alpha;
+}

@@ -14,7 +14,7 @@ was generated from.
 #define PARA_PADDS_ALGORITHM_H
 
 // Include custom classes
-#include "PADDS2.h"
+#include "PADDS.h"
 
 
 class ParaPADDS : public PADDS {

@@ -1,5 +1,5 @@
 
-#include "MathClass2.h"
+#include "MathClass.h"
 
 void FirstOrderBackwardDifference(double currentValue, double lowerValue, double stepSize, double &lowerAdjusted) {
     // todo: doc string

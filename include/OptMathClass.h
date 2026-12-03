@@ -1,82 +1,73 @@
-/******************************************************************************
-File     : OptMathClass.h
-Author   : L. Shawn Matott
-Copyright: 2003, L. Shawn Matott
+/**************************************************************************************************************************************************************
 
-The OptMathClass is used to compute mathematical measures, namely 1st and 2nd 
-order derivatives, that are used in certain optimization algorithms.
+Computes the gradient of the objective function using forward finite differences, for use by gradient-based optimization algorithms. Unlike the pre-refactor
+OptMathClass, this class does not interact with a model directly. Instead, parameter sets are evaluated through a user-supplied evaluator, which allows the
+perturbations to be solved concurrently using the asynchronous MPI work-farming functionality provided by the Algorithm base class.
 
-Version History
-08-22-03    lsm   created file
-03-24-04    lsm   Added CalcOptimalStepSize() option
-08-18-04    lsm   Added metrics collection and reporting, memory fragmentation
-                  fixes
-03-21-05    lsm   Added support for parameter-specific relative increments
-01-01-07    lsm   Added support for additional FD increment types. OptMathClass
-                  now uses abstract model base class (ModelABC).
-******************************************************************************/
+The finite difference increments are configured using the optional BeginMathAndStats group (DiffIncType, DiffRelIncrement, DiffIncrement and
+DiffMinIncrement).
+
+**************************************************************************************************************************************************************/
+
 #ifndef OPT_MATH_CLASS_H
 #define OPT_MATH_CLASS_H
 
+// Include C classes
+#include <math.h>
+#include <stdio.h>
+#include <string.h>
+#include <stdlib.h>
+
+// Include C++ classes
+#include <functional>
+#include <vector>
+
+// Include custom classes
 #include "MyHeaderInc.h"
+#include "ParameterGroup.h"
+#include "ParameterABC.h"
+#include "Exception.h"
+#include "Utility.h"
 
-// forward decs
-class ModelABC;
 
-/******************************************************************************
-class OptMathClass
+class OptMathClass2 {
+    public:
+        // Function used to evaluate a set of parameter alternatives and return their objectives (in the same order)
+        typedef std::function<std::vector<double>(std::vector<std::vector<double>>)> Evaluator;
 
-******************************************************************************/
-class OptMathClass
-{      
-   public:
-      OptMathClass(ModelABC * pModel);
-      ~OptMathClass(void){ DBG_PRINT("OptMathClass::DTOR"); Destroy(); }
-      void Destroy(void);
+        // Define constructors and destructors
+        OptMathClass2(ParameterGroup* pParamGroup, Evaluator evaluator);
+        ~OptMathClass2(void) { DBG_PRINT("OptMathClass2::DTOR"); Destroy(); }
+        void Destroy(void);
 
-      Unchangeable1DArray CalcGradient(double * fmin, double * pmin);
-      Unchangeable2DArray CalcHessian(void);
-      void WriteMetrics(FILE * pFile);
+        // Solution functions
+        std::vector<double> CalcGradient(std::vector<double> point, double objective, double& fmin,
+                                         std::vector<double>& xmin);  // Function to compute the gradient at a point
 
-   private:
-      //Configuration variables (to be input by user)
-      FiniteDiffType m_DiffType; //finite diff. method used to calc. derivatives     
-      FiniteDiffIncType m_DiffIncType; //increment type used to calc. derivatives     
-      double * m_pDiffInc; //finite diff. increment array
-      double   m_MinInc; //smallest allowable increment
-      
-      double *  m_pGrad; // gradient
-      double ** m_pHess; // hessian                       
+        // Output functions
+        void WriteMetrics(FILE* pFile);                                // Function to write the finite difference setup and metrics
 
-      //points in the design space, used by various routines
-      double * m_pHessPoint; 
-      double * m_pGradPoint; 
-      double * m_pStepPoint; 
-      double * m_pDiffPoint;
-            
-      int m_NumParams;  //number of parameters
+    private:
+        // Configuration variables
+        FiniteDiffIncType m_DiffIncType = FD_RANGE_REL;                // Increment type used to compute the derivatives
+        std::vector<double> m_DiffInc;                                 // Finite difference increment for each parameter
+        double m_MinInc = NEARLY_ZERO;                                 // Smallest allowable (value-relative) increment
 
-      ModelABC * m_pModel;
+        // Solution tracking variables
+        ParameterGroup* m_pParamGroup = NULL;                          // Parameter group (used for bounds)
+        Evaluator m_Evaluate;                                          // Function used to evaluate parameter sets
+        int m_NumParams = 0;                                           // Number of parameters
 
-      //metrics
-      int m_DiffCount;
-      int m_GradCount;
-      int m_StepCount;
-      int m_HessCount;
+        // Metrics
+        int m_GradCount = 0;                                           // Number of gradient calculations
+        int m_DiffCount = 0;                                           // Number of evaluations used to compute derivatives
 
-      void InitFromFile(IroncladString pMathFileName); 
+        // Solution functions
+        void InitFromFile(IroncladString pFileName);                   // Function to read the finite difference configuration
+        double CalcIncrement(int index, double value, FiniteDiffIncType incrementType); // Function to compute the signed increment for a parameter
+        void CalcDerivatives(std::vector<int> indices, std::vector<double> point, double objective, FiniteDiffIncType incrementType,
+                             std::vector<double>& gradient, double& fmin, std::vector<double>& xmin); // Function to compute a set of derivatives together
+};
 
-      /* calculates derivative at the current model point with 
-      respect to the parameter located at parmIdx */
-      double CalcDerivative(int parmIdx, double * fmin, double * pmin);
-
-      /* calculates optimal step size at the current model 
-      point with respect to the parameter located at parmIdx */
-      double CalcOptimalStepSize(int idx);
-}; /* end class OptMathClass */
-
-void Gradient_Program(int argc, StringType argv[]);
-void Hessian_Program(int argc, StringType argv[]);
 
 #endif /* OPT_MATH_CLASS_H */
-

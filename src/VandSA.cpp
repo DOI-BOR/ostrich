@@ -1,26 +1,30 @@
 /**************************************************************************************************************************************************************
 
-Simulated Annealing (SA) for continuous parameters. The design space is first "melted" with a random walk to estimate the initial temperature. The system is
-then cooled over a series of outer iterations. Within each outer iteration, a number of transitions (moves to neighboring solutions) are attempted and are
-accepted if they improve the objective or, otherwise, with a probability that decreases as the temperature drops (Metropolis criterion). Transitions are
-generated in batches that are solved using the shared, asynchronous MPI work-farming functionality provided by the Algorithm base class.
+Simulated Annealing (SA) based on: Vanderbilt and Louie. 1984. "A Monte Carlo Simulated Annealing Approach to Optimization over Continuous Variables".
+Journal of Computational Physics. vol. 56, pg. 259-271. The design space is first "melted" with a random walk to estimate the initial temperature. The system
+is then cooled over a series of outer iterations. Within each outer iteration, a number of transitions are attempted and accepted according to the Metropolis
+criterion. With the Vanderbilt-Louie transition method, the step distribution is adapted after each outer iteration using the covariance of the accepted
+parameter sets. Transitions are generated in batches that are solved using the shared, asynchronous MPI work-farming functionality provided by the Algorithm
+base class.
 
 **************************************************************************************************************************************************************/
 
 // Include the class header
-#include "SAAlgorithm2.h"
+#include "VandSA.h"
 
 /**************************************************************************************************************************************************************
 CTOR
 
-Initializes the algorithm. All parameters are assigned default values and then the user input file is checked for overriding values.
+Initializes the algorithm. All parameters are assigned default values and then the user input file is checked for overriding values. The step distribution
+matrix is initialized to the identity matrix.
 **************************************************************************************************************************************************************/
-SAAlgorithm::SAAlgorithm() {
+VandSA::VandSA() {
 
     FILE* pFile;
     char* line;
     char tmp[DEF_STR_SZ];
     char tmp2[DEF_STR_SZ];
+    int numberOfParameters = m_pParamGroup->GetNumParams();
     IroncladString inputFilename = GetInFileName();
 
     // Read simulated annealing information from the OSTRICH input file
@@ -47,22 +51,9 @@ SAAlgorithm::SAAlgorithm() {
                     sscanf(line, "%s %lf", tmp, &m_TempFactor);
                 }
                 else if (strstr(line, "FinalTemperature") != NULL) {
-                    // Set the final temperature, or the method used to compute it
-                    sscanf(line, "%s %s", tmp, tmp2);
-                    MyStrLwr(tmp2);
-                    if ((strcmp(tmp2, "computed-vanderbilt") == 0) || (strcmp(tmp2, "computed") == 0)) { m_FinalTempMethod = TMETHD_VNDR; }
-                    else if (strcmp(tmp2, "computed-ben-ameur") == 0) { m_FinalTempMethod = TMETHD_BAMR; }
-                    else {
-                        m_FinalTempMethod = TMETHD_USER;
-                        m_FinalTemp = atof(tmp2);
-                    }
-                }
-                else if (strstr(line, "TransitionMethod") != NULL) {
-                    // Set the transition method
-                    sscanf(line, "%s %s", tmp, tmp2);
-                    MyStrLwr(tmp2);
-                    if (strcmp(tmp2, "uniform") == 0) { m_TransitionMethod = TRANS_UNFRM; }
-                    else if (strcmp(tmp2, "gauss") == 0) { m_TransitionMethod = TRANS_GAUSS; }
+                    // Set the final temperature
+                    sscanf(line, "%s %lf", tmp, &m_FinalTemp);
+                    m_bUserFinalTemp = true;
                 }
                 else if (strstr(line, "OuterIterations") != NULL) {
                     // Set the number of outer iterations
@@ -75,6 +66,13 @@ SAAlgorithm::SAAlgorithm() {
                 else if (strstr(line, "ConvergenceVal") != NULL) {
                     // Set the convergence value
                     sscanf(line, "%s %lf", tmp, &m_StopVal);
+                }
+                else if (strstr(line, "TransitionMethod") != NULL) {
+                    // Set the transition method
+                    sscanf(line, "%s %s", tmp, tmp2);
+                    MyStrLwr(tmp2);
+                    if (strcmp(tmp2, "vanderbilt") == 0) { m_TransitionMethod = TRANS_VANDR; }
+                    else if (strcmp(tmp2, "gauss") == 0) { m_TransitionMethod = TRANS_GAUSS; }
                 }
 
                 // Get the next line
@@ -89,6 +87,15 @@ SAAlgorithm::SAAlgorithm() {
         fclose(pFile);
     }
 
+    // Initialize the matrices, with the step distribution matrix set to the identity matrix
+    m_Q = std::vector<std::vector<double>>(numberOfParameters, std::vector<double>(numberOfParameters, 0.00));
+    m_QT = m_Q;
+    m_Cov = m_Q;
+    m_Shape = m_Q;
+    for (int entryParameter = 0; entryParameter < numberOfParameters; entryParameter++) {
+        m_Q[entryParameter][entryParameter] = 1.00;
+    }
+
     // TODO: port support for the TelescopingStrategy option. Telescoping corrections are applied to each transition by the pre-refactor algorithm,
     // but telescoping has not yet been re-enabled within the Algorithm base class.
 
@@ -100,9 +107,13 @@ Destroy()
 
 Free up memory used by the SA and it's member variables
 **************************************************************************************************************************************************************/
-void SAAlgorithm::Destroy(void) {
+void VandSA::Destroy(void) {
 
     m_Current.clear();
+    m_Q.clear();
+    m_QT.clear();
+    m_Cov.clear();
+    m_Shape.clear();
 
     IncDtorCount();
 }
@@ -112,7 +123,7 @@ SetParameterGroup()
 
 Sets a parameter set into the parameter group so that it is reflected in the log/model state.
 **************************************************************************************************************************************************************/
-void SAAlgorithm::SetParameterGroup(std::vector<double> parameters) {
+void VandSA::SetParameterGroup(std::vector<double> parameters) {
 
     for (int entryParameter = 0; entryParameter < m_pParamGroup->GetNumParams(); entryParameter++) {
         m_pParamGroup->GetParamPtr(entryParameter)->SetEstimatedValueTransformed(parameters[entryParameter]);
@@ -124,7 +135,7 @@ CorrectParameters()
 
 Applies any user-specified parameter corrections to a parameter set and returns the corrected values.
 **************************************************************************************************************************************************************/
-std::vector<double> SAAlgorithm::CorrectParameters(std::vector<double> parameters) {
+std::vector<double> VandSA::CorrectParameters(std::vector<double> parameters) {
 
     SetParameterGroup(parameters);
     PerformParameterCorrections();
@@ -143,7 +154,7 @@ Initialize()
 Evaluates the starting point along with one perturbation (+/-5% of the parameter range) for each additional MPI process, and returns the best objective.
 Following the pre-refactor algorithm, each perturbation is applied to the previous perturbation.
 **************************************************************************************************************************************************************/
-double SAAlgorithm::Initialize(void) {
+double VandSA::Initialize(void) {
 
     int numberOfParameters = m_pParamGroup->GetNumParams();
     int numberOfMpiProcesses;
@@ -198,44 +209,24 @@ double SAAlgorithm::Initialize(void) {
 /**************************************************************************************************************************************************************
 GenerateRandomMove()
 
-Displaces each parameter by a random amount, uniformly distributed within a 20% window (+/-10% of the range) around the current value. The window is shifted
-away from the bounds as needed.
+Displaces each parameter by a random amount, uniformly distributed within +/-10% of the parameter range. Moves that leave the bounds are replaced by moving
+half the distance to the bound.
 **************************************************************************************************************************************************************/
-void SAAlgorithm::GenerateRandomMove(std::vector<double>& parameters) {
+void VandSA::GenerateRandomMove(std::vector<double>& parameters) {
 
     for (int entryParameter = 0; entryParameter < m_pParamGroup->GetNumParams(); entryParameter++) {
         ParameterABC* pParam = m_pParamGroup->GetParamPtr(entryParameter);
-        double curVal = parameters[entryParameter];
         double upr = pParam->GetUpperBoundTransformed();
         double lwr = pParam->GetLowerBoundTransformed();
-        double range = upr - lwr;
+        double curVal = parameters[entryParameter];
+        double width = (upr - lwr);
+        if ((width >= 1.00) && (width < 10.00) && (strcmp(pParam->GetType(), "real") != 0)) width = 10.00;
 
-        if ((range >= 1.00) && (range < 10.00) && (strcmp(pParam->GetType(), "real") != 0)) range = 10.00;
+        // Generate a random displacement
+        double r = (((2.00 * ((double)MyRand() / (double)MY_RAND_MAX)) - 1.00) * width) / 10.00;
+        double adjVal = curVal + r;
 
-        // +/-10% of the range = range/5
-        double range10pct = range / 5;
-
-        // Uniform random number between 0 and 1
-        double r = ((double)MyRand() / (double)MY_RAND_MAX);
-
-        // Minimum value after perturbation --- logic handles edge cases
-        double vmin, vmax;
-        double vavg = (upr + lwr) * 0.5;
-        if (curVal < vavg) {
-            vmin = curVal - 0.5 * range10pct;
-            if (vmin < lwr) vmin = lwr;
-            vmax = vmin + range10pct;
-        }
-        else {
-            vmax = curVal + 0.5 * range10pct;
-            if (vmax > upr) vmax = upr;
-            vmin = vmax - range10pct;
-        }
-
-        // Adjusted value = (10% range * random) + minimum
-        double adjVal = (range10pct * r) + vmin;
-
-        // Enforce limits by moving half the distance --- this shouldn't happen given logic above!
+        // If out of bounds, move half the distance
         if (adjVal > upr) { adjVal = (upr + curVal) / 2.00; m_NumUprViols++; }
         if (adjVal < lwr) { adjVal = (curVal + lwr) / 2.00; m_NumLwrViols++; }
 
@@ -246,69 +237,36 @@ void SAAlgorithm::GenerateRandomMove(std::vector<double>& parameters) {
 /**************************************************************************************************************************************************************
 Melt()
 
-'Melts' the design space to determine the initial temperature. A random walk is taken from the current best solution, and the energy change (dE) between
-consecutive steps of the walk is recorded. The initial temperature is computed so that a statistically large energy increase will be accepted with ~100%
-probability. That is:
-   T0 = -dEmax/ln(0.99) ~ 100*dEmax
-Where dEmax is computed as 2 std. deviations from the mean dE estimated from the melting trials. The steps of the walk are evaluated together, and any step
-that overflows is discarded and replaced by continuing the walk.
+'Melts' the design space to determine the initial temperature. A random walk is taken from the current best solution, and the initial temperature is
+computed as the standard deviation of the objectives along the walk. The steps of the walk are evaluated together.
 
 Returns the best objective function value.
 **************************************************************************************************************************************************************/
-double SAAlgorithm::Melt(double bestObjective) {
+double VandSA::Melt(double bestObjective) {
 
     int numberOfParameters = m_pParamGroup->GetNumParams();
 
-    std::vector<double> melts;                                              // Objectives of the melting trials
-    std::vector<double> pdE;                                                // Magnitude of the energy changes
-    double previousObjective = bestObjective;
-    double dEavg = 0.00;
-
-    // Random walk starting from the current best solution
+    // Generate the random walk starting from the current best solution
+    std::vector<std::vector<double>> samples;
     std::vector<double> walk = m_Current;
-
-    while ((int)melts.size() < m_NumMelts) {
-        // Generate the next set of steps in the walk
-        std::vector<std::vector<double>> samples;
-        for (int entrySample = (int)melts.size(); entrySample < m_NumMelts; entrySample++) {
-            GenerateRandomMove(walk);
-            walk = CorrectParameters(walk);
-            samples.push_back(walk);
-        }
-
-        // Evaluate the steps
-        std::vector<double> objectives(samples.size(), INFINITY);
-        ManageSingleObjectiveIterations(samples, 0, numberOfParameters, objectives);
-
-        // Process the steps in the order of the walk
-        for (int entrySample = 0; entrySample < (int)samples.size(); entrySample++) {
-            double objective = objectives[entrySample];
-            m_MeltCount++;
-
-            // Discard results that overflow
-            if (CheckOverflow(objective * objective) == true) {
-                continue;
-            }
-
-            double dE = objective - previousObjective;
-            previousObjective = objective;
-
-            melts.push_back(objective);
-            pdE.push_back(fabs(dE));
-            dEavg += fabs(dE);
-
-            // Update the best solution, if a new one is found
-            if (objective < bestObjective) {
-                bestObjective = objective;
-                m_Current = samples[entrySample];
-            }
-        }
+    for (int entrySample = 0; entrySample < m_NumMelts; entrySample++) {
+        GenerateRandomMove(walk);
+        walk = CorrectParameters(walk);
+        samples.push_back(walk);
     }
 
-    // Average or median energy change, use whichever is smaller to avoid influence of outliers
-    dEavg /= (double)m_NumMelts;
-    double dEmed = CalcMedian(pdE.data(), m_NumMelts);
-    if (dEmed < dEavg) dEavg = dEmed;
+    // Evaluate the steps
+    std::vector<double> melts(samples.size(), INFINITY);
+    ManageSingleObjectiveIterations(samples, 0, numberOfParameters, melts);
+    m_MeltCount += m_NumMelts;
+
+    // Update the best solution, if a new one is found
+    for (int entrySample = 0; entrySample < m_NumMelts; entrySample++) {
+        if (melts[entrySample] < bestObjective) {
+            bestObjective = melts[entrySample];
+            m_Current = samples[entrySample];
+        }
+    }
 
     // Track the best solution
     if (bestObjective < m_BestObjective) {
@@ -317,80 +275,36 @@ double SAAlgorithm::Melt(double bestObjective) {
     }
 
     // Compute the current convergence value
-    double Emed = CalcMedian(melts.data(), m_NumMelts);
-    m_CurStop = CalculateConvergence(Emed);
+    double median = CalcMedian(melts.data(), m_NumMelts);
+    m_CurStop = CalculateConvergence(median);
 
-    // Assign the initial temperature --- shoot for 95th percentile of energy change
-    double dEmax = dEavg + 2.00 * CalcStdDev(pdE.data(), m_NumMelts, CENTRAL_TEND_PCTILE);
-    m_CurTemp = m_InitTemp = 100.00 * dEmax;
-    m_dEavg = dEavg; // store average energy change as a metric
+    /*---------------------------------------------
+    Check the initial temperature against the
+    following constraints:
+       NEARLY_ZERO <= final temperature <=  1.00
+    If these constraints are violated, suggest user
+    adjust the 'OuterIterations' parameter.
+    ---------------------------------------------*/
+    m_CurTemp = m_InitTemp = CalcStdDev(melts.data(), m_NumMelts, CENTRAL_TEND_PCTILE);
 
-    if (m_FinalTempMethod == TMETHD_USER) {
-        // User supplied final temp, compute corresponding reduction factor
+    // If user supplied final temp, compute corresponding reduction factor
+    if (m_bUserFinalTemp == true) {
         m_TempFactor = pow((m_FinalTemp / m_InitTemp), 1.00 / (double)m_MaxOuter);
     }
-    else if (m_FinalTempMethod == TMETHD_BAMR) {
-        /* -----------------------------------------------------------------
-        Use algorithm described by Walid Ben-Ameur in "Computing the Initial
-        Temperature of Simulated Annealing", 2004, Computational Optimization
-        and Applications, vol. 29, pg. 369-385.
-        ----------------------------------------------------------------- */
-        // Step 1a -- number of transitions is one less than melting trials
-        int S = (m_NumMelts - 1);
-        // Step 1b -- list of positive transitions from melting trials
-        double* pS = melts.data();
-        // Step 1c -- Set T1 equal to previously computed init. temperature
-        double T1 = m_InitTemp;
 
-        // Step 2 -- iteratively compute Pn (the acceptance prob.) and Tn. Repeated for the initial (P0 = 0.99) and final (P0 = 0.01) temperatures
-        double P0Values[2] = { 0.99, 0.01 };
-        double* pTValues[2] = { &m_InitTemp, &m_FinalTemp };
+    if ((m_TempFactor < 1.00) && (m_TempFactor > 0.00)) {
+        double maxTemp = 1.00 / pow(m_TempFactor, (double)m_MaxOuter);
+        double minTemp = NEARLY_ZERO * maxTemp;
 
-        for (int entryPass = 0; entryPass < 2; entryPass++) {
-            double P0 = P0Values[entryPass];
-            double dpLast = 2.00;
-            double p = 1.00;
-            double Tn = T1;
-
-            for (int t = 0; t < 10000; t++) {
-                double numer = 0.00;
-                double denom = 0.00;
-                for (int i = 0; i < S; i++) {
-                    double Emax, Emin;
-                    if (pS[i] > pS[i + 1]) { Emax = pS[i]; Emin = pS[i + 1]; }
-                    else { Emin = pS[i]; Emax = pS[i + 1]; }
-                    numer += exp(-Emax / Tn);
-                    denom += exp(-Emin / Tn);
-                }
-                double Pn = numer / denom;
-                double dP = fabs(Pn - P0);
-                if (dP <= 0.001) break;
-
-                // Divergence check
-                if (dP >= dpLast) {
-                    p *= 2.00;
-                }
-                else {
-                    Tn = Tn * pow(log(Pn) / log(P0), (1.00 / p));
-                    dpLast = dP;
-                }
-            }
-            *pTValues[entryPass] = Tn;
+        if (m_InitTemp < minTemp) {
+            LogError(ERR_SA_TEMP, "Final temperature nearly zero, consider reducing OuterIterations");
         }
-
-        m_TempFactor = pow((m_FinalTemp / m_InitTemp), 1.00 / (double)m_MaxOuter);
-        m_CurTemp = m_InitTemp;
+        if (m_InitTemp > maxTemp) {
+            LogError(ERR_SA_TEMP, "Final temperature very high, consider increasing OuterIterations");
+        }
     }
-    else if (m_FinalTempMethod == TMETHD_VNDR) {
-        // Pre-computed initial and final temperatures
-        m_InitTemp = -m_dEavg / log(0.99);
-        m_FinalTemp = -m_dEavg / log(0.01);
-        m_TempFactor = pow((m_FinalTemp / m_InitTemp), 1.00 / (double)m_MaxOuter);
-        m_CurTemp = m_InitTemp;
-    }
-
-    // If reduction rate is not valid, compute internally
-    if ((m_TempFactor >= 1.00) || (m_TempFactor <= 0.00)) {
+    else {
+        // User-supplied reduction rate is not valid, compute internally
         LogError(ERR_BAD_ARGS, "Invalid temperature reduction rate; using internally calculated value");
         m_TempFactor = pow((1.00 / m_InitTemp), 1.00 / (double)m_MaxOuter);
     }
@@ -399,66 +313,41 @@ double SAAlgorithm::Melt(double bestObjective) {
 }
 
 /**************************************************************************************************************************************************************
-UniformTransition()
+VanderbiltTransition()
 
-Generates a move from the current parameter set. Each parameter is perturbed within a 20% window (+/-10%) of either the parameter range or the current
-value (chosen at random for each move).
+Generates a move from the current parameter set using equation (5) of the paper: dx = Q*u, where u is uniformly distributed from -sqrt(3) to +sqrt(3).
+Moves that leave the bounds are replaced by moving half the distance to the bound.
 **************************************************************************************************************************************************************/
-std::vector<double> SAAlgorithm::UniformTransition(void) {
+std::vector<double> VandSA::VanderbiltTransition(void) {
 
+    int numberOfParameters = m_pParamGroup->GetNumParams();
     std::vector<double> proposal = m_Current;
 
-    // Make a move --- randomly perturb parameters relative to range or relative to current value
-    unsigned int rangeType = MyRand() % 2;
-    for (int entryParameter = 0; entryParameter < m_pParamGroup->GetNumParams(); entryParameter++) {
+    // Randomly initialize the 'u' vector
+    std::vector<double> u;
+    for (int entryParameter = 0; entryParameter < numberOfParameters; entryParameter++) {
+        u.push_back((((double)MyRand() / (double)MY_RAND_MAX) * 2.00 * sqrt(3.00)) - sqrt(3.00));
+    }
+
+    // Compute delta x
+    std::vector<double> dx(numberOfParameters, 0.00);
+    std::vector<double*> Q;
+    for (int entryParameter = 0; entryParameter < numberOfParameters; entryParameter++) { Q.push_back(m_Q[entryParameter].data()); }
+    VectMult(Q.data(), u.data(), dx.data(), numberOfParameters, numberOfParameters);
+
+    // Make a move
+    for (int entryParameter = 0; entryParameter < numberOfParameters; entryParameter++) {
         ParameterABC* pParam = m_pParamGroup->GetParamPtr(entryParameter);
-        double curval = m_Current[entryParameter];
         double upr = pParam->GetUpperBoundTransformed();
         double lwr = pParam->GetLowerBoundTransformed();
-        double range;
+        double val = m_Current[entryParameter];
+        double adj = val + dx[entryParameter];
 
-        if (rangeType == 0) {
-            // Absolute range
-            range = upr - lwr;
-        }
-        else {
-            // Relative range
-            range = curval;
-            if (range <= NEARLY_ZERO) {
-                range = upr - lwr;
-            }
-        }
+        // If out of bounds, move half the distance
+        if (adj > upr) { adj = (upr + val) / 2.00; m_NumUprViols++; }
+        if (adj < lwr) { adj = (val + lwr) / 2.00; m_NumLwrViols++; }
 
-        if ((range >= 1.00) && (range < 10.00) && (strcmp(pParam->GetType(), "real") != 0)) range = 10.00;
-
-        // +/-10% of the range = range/5
-        double range10pct = range / 5;
-
-        // Uniform random number between 0 and 1
-        double r = ((double)MyRand() / (double)MY_RAND_MAX);
-
-        // Minimum value after perturbation --- logic handles edge cases
-        double vmin, vmax;
-        double vavg = (upr + lwr) * 0.5;
-        if (curval < vavg) {
-            vmin = curval - 0.5 * range10pct;
-            if (vmin < lwr) vmin = lwr;
-            vmax = vmin + range10pct;
-        }
-        else {
-            vmax = curval + 0.5 * range10pct;
-            if (vmax > upr) vmax = upr;
-            vmin = vmax - range10pct;
-        }
-
-        // Adjusted value = (10% range * random) + minimum
-        double val = (range10pct * r) + vmin;
-
-        // Enforce limits by moving half the distance
-        if (val > upr) { val = (upr + curval) / 2.00; m_NumUprViols++; }
-        if (val < lwr) { val = (curval + lwr) / 2.00; m_NumLwrViols++; }
-
-        proposal[entryParameter] = val;
+        proposal[entryParameter] = adj;
     }
 
     return CorrectParameters(proposal);
@@ -470,7 +359,7 @@ GaussTransition()
 Generates a move from the current parameter set. Each parameter is perturbed using a normal distribution centered on the current value, with a standard
 deviation estimated from the current objective function value (limited to 68% of the parameter range).
 **************************************************************************************************************************************************************/
-std::vector<double> SAAlgorithm::GaussTransition(double currentObjective) {
+std::vector<double> VandSA::GaussTransition(double currentObjective) {
 
     int numberOfParameters = m_pParamGroup->GetNumParams();
     std::vector<double> proposal = m_Current;
@@ -509,7 +398,7 @@ AcceptTransition()
 Tests a solved transition against the acceptance criteria: the move is accepted if it does not increase the objective, or if a uniform random number is less
 than the acceptance probability exp(-dE/T). Accepted moves become the current parameter set. Returns the objective function value at the current location.
 **************************************************************************************************************************************************************/
-double SAAlgorithm::AcceptTransition(std::vector<double> proposal, double proposalObjective, double currentObjective) {
+double VandSA::AcceptTransition(std::vector<double> proposal, double proposalObjective, double currentObjective) {
 
     if (proposalObjective <= currentObjective) {
         // Accept the downhill move
@@ -540,17 +429,65 @@ double SAAlgorithm::AcceptTransition(std::vector<double> proposal, double propos
 }
 
 /**************************************************************************************************************************************************************
+UpdateStepMatrix()
+
+Updates the step distribution matrix (Q) from the parameter sets visited during an equilibration. The average parameter values (eqn 10 of the paper) and
+shape matrix (eqn 11) are used to estimate the covariance of the next iteration (eqn 13), which is factored using Cholesky decomposition (eqn 7).
+**************************************************************************************************************************************************************/
+void VandSA::UpdateStepMatrix(std::vector<std::vector<double>> transitions) {
+
+    int numberOfParameters = m_pParamGroup->GetNumParams();
+
+    // Average parameter transition (eqn 10 of the paper)
+    std::vector<double> A(numberOfParameters, 0.00);
+    for (int i = 0; i < numberOfParameters; i++) {
+        for (int m = 0; m < m_MaxInner; m++) {
+            A[i] += transitions[m][i];
+        }
+        A[i] /= (double)m_MaxInner;
+    }
+
+    // Shape estimate (eqn 11 of the paper)
+    for (int i = 0; i < numberOfParameters; i++) {
+        for (int j = 0; j < numberOfParameters; j++) {
+            m_Shape[i][j] = 0.00;
+            for (int m = 0; m < m_MaxInner; m++) {
+                m_Shape[i][j] += (transitions[m][i] - A[i]) * (transitions[m][j] - A[j]);
+            }
+            m_Shape[i][j] /= (double)m_MaxInner;
+        }
+    }
+
+    // Estimate the covariance of the next iteration (eqn 13 of the paper)
+    for (int i = 0; i < numberOfParameters; i++) {
+        for (int j = 0; j < numberOfParameters; j++) {
+            m_Cov[i][j] = (3.00 * m_Shape[i][j]) / (0.11 * (double)m_MaxInner);
+        }
+    }
+
+    // Compute Q of the next iteration, using Cholesky decomposition (eqn 7 of the paper)
+    std::vector<double*> cov, Q, QT;
+    for (int i = 0; i < numberOfParameters; i++) {
+        cov.push_back(m_Cov[i].data());
+        Q.push_back(m_Q[i].data());
+        QT.push_back(m_QT[i].data());
+    }
+    CholeskyDecomp(cov.data(), Q.data(), QT.data(), numberOfParameters);
+}
+
+/**************************************************************************************************************************************************************
 Equilibrate()
 
 Allows the system to come to equilibrium at the current temperature. This is accomplished by making a number of moves equal to m_MaxInner, starting from the
-best solution. Moves are generated in batches from the current location, solved together, and then tested for acceptance in order. Returns the objective
-function value of the best move.
+best solution. Moves are generated in batches from the current location, solved together, and then tested for acceptance in order. The parameter sets
+visited are used to update the step distribution matrix. Returns the objective function value of the best move.
 **************************************************************************************************************************************************************/
-double SAAlgorithm::Equilibrate(double bestObjective) {
+double VandSA::Equilibrate(double bestObjective) {
 
     int numberOfParameters = m_pParamGroup->GetNumParams();
     double currentObjective = bestObjective;
     std::vector<double> finner;                                             // Current objective after each transition (used in convergence test)
+    std::vector<std::vector<double>> transitions;                           // Current parameter set after each transition
 
     // Initialize probability metrics for this set of transitions
     m_NumProbTests = 0;
@@ -561,8 +498,8 @@ double SAAlgorithm::Equilibrate(double bestObjective) {
         int batchSize = std::min(m_BatchSize, m_MaxInner - (int)finner.size());
         std::vector<std::vector<double>> samples;
         for (int entrySample = 0; entrySample < batchSize; entrySample++) {
-            if (m_TransitionMethod == TRANS_UNFRM) {
-                samples.push_back(UniformTransition());
+            if (m_TransitionMethod == TRANS_VANDR) {
+                samples.push_back(VanderbiltTransition());
             }
             else {
                 samples.push_back(GaussTransition(currentObjective));
@@ -578,6 +515,7 @@ double SAAlgorithm::Equilibrate(double bestObjective) {
         for (int entrySample = 0; entrySample < batchSize; entrySample++) {
             currentObjective = AcceptTransition(samples[entrySample], objectives[entrySample], currentObjective);
             finner.push_back(currentObjective);
+            transitions.push_back(m_Current);
 
             // Update the best solution
             if (currentObjective < bestObjective) {
@@ -588,9 +526,12 @@ double SAAlgorithm::Equilibrate(double bestObjective) {
         }
     }
 
-    // Compute the current convergence value
+    // Compute the current convergence value (eqn 18 of the paper)
     double median = CalcMedian(finner.data(), m_MaxInner);
     m_CurStop = CalculateConvergence(median);
+
+    // Update the step distribution matrix
+    UpdateStepMatrix(transitions);
 
     // Compute avg. probability of acceptance for the equilibration
     if (m_NumProbTests > 0) {
@@ -608,9 +549,9 @@ double SAAlgorithm::Equilibrate(double bestObjective) {
 /**************************************************************************************************************************************************************
 Optimize()
 
-Minimize the objective function using SA.
+Minimize the objective function using Vanderbilt-Louie SA.
 **************************************************************************************************************************************************************/
-void SAAlgorithm::Optimize(void) {
+void VandSA::Optimize(void) {
 
     int numberOfParameters = m_pParamGroup->GetNumParams();
 
@@ -665,7 +606,7 @@ void SAAlgorithm::Optimize(void) {
     if (!m_bWarmStart) {
         // Start a clean analysis
         // Write the information to the primary log file
-        WriteSetup2("SAAlgorithm", m_ExecCmd, m_pObjFunc->GetObjFuncStr(), numberOfParameters, m_pParamGroup->GetNumTiedParams());
+        WriteSetup2("VandSA", m_ExecCmd, m_pObjFunc->GetObjFuncStr(), numberOfParameters, m_pParamGroup->GetNumTiedParams());
         WriteStartingMetrics();
     }
 
@@ -705,7 +646,7 @@ WriteStartingMetrics()
 
 Write out setup and metrics for the algorithm.
 **************************************************************************************************************************************************************/
-void SAAlgorithm::WriteStartingMetrics(void) {
+void VandSA::WriteStartingMetrics(void) {
 
     // Open the log file
     char fileName[DEF_STR_SZ];
@@ -718,12 +659,10 @@ void SAAlgorithm::WriteStartingMetrics(void) {
     fprintf(pFile, "Inner Iterations        : %d\n", m_MaxInner);
     fprintf(pFile, "Melting Trials          : %d\n", m_NumMelts);
     fprintf(pFile, "Final Temperature       : ");
-    if (m_FinalTempMethod == TMETHD_USER) { fprintf(pFile, "%E\n", m_FinalTemp); }
-    else if (m_FinalTempMethod == TMETHD_VNDR) { fprintf(pFile, "Computed (Vanderbilt)\n"); }
-    else if (m_FinalTempMethod == TMETHD_BAMR) { fprintf(pFile, "Computed (Ben-Ameur)\n"); }
+    if (m_bUserFinalTemp) { fprintf(pFile, "%E\n", m_FinalTemp); }
     else { fprintf(pFile, "Temperature Reduction Factor of %.2lf\n", m_TempFactor); }
     fprintf(pFile, "Transition Method       : ");
-    if (m_TransitionMethod == TRANS_UNFRM) { fprintf(pFile, "Uniform\n"); }
+    if (m_TransitionMethod == TRANS_VANDR) { fprintf(pFile, "Vanderbilt-Louie\n"); }
     else { fprintf(pFile, "Gaussian\n"); }
 
     // Write the parameter header to the file
@@ -741,7 +680,7 @@ WriteEndingMetrics()
 
 Write out setup and metrics for the algorithm.
 **************************************************************************************************************************************************************/
-void SAAlgorithm::WriteEndingMetrics(void) {
+void VandSA::WriteEndingMetrics(void) {
 
     // Open the log file
     char fileName[DEF_STR_SZ];
@@ -753,10 +692,8 @@ void SAAlgorithm::WriteEndingMetrics(void) {
     WriteOptimalToFileWithGroup2(pFile, m_pParamGroup, m_BestObjective);
 
     // Write the algorithm information
-    double sd = ((m_InitTemp / 100.00) - m_dEavg) / 3.00;
-    double p = exp(-m_dEavg / m_CurTemp);
     fprintf(pFile, "\nAlgorithm Metrics\n");
-    fprintf(pFile, "Algorithm               : Simulated Annealing for Continuous Parameters\n");
+    fprintf(pFile, "Algorithm               : Simulated Annealing (Vanderbilt-Louie Implementation)\n");
     fprintf(pFile, "Desired Convergence Val : %E\n", m_StopVal);
     fprintf(pFile, "Actual Convergence Val  : %E\n", m_CurStop);
     fprintf(pFile, "Max Outer Iterations    : %d\n", m_MaxOuter);
@@ -764,13 +701,13 @@ void SAAlgorithm::WriteEndingMetrics(void) {
     fprintf(pFile, "Inner Iterations        : %d\n", m_MaxInner);
     fprintf(pFile, "Temperature Reduction   : %.2lf%%\n", m_TempFactor * 100.0);
     fprintf(pFile, "Initial Temperature     : %E\n", m_InitTemp);
-    fprintf(pFile, "Avg. Energy Change      : %E\n", m_dEavg);
-    fprintf(pFile, "Std. Dev. Energy Change : %E\n", sd);
     fprintf(pFile, "Final Temperature       : %E\n", m_CurTemp);
     fprintf(pFile, "Initial Pr[Acc]         : %.2lf%%\n", m_InitProb * 100.0);
     fprintf(pFile, "Actual Final Pr[Acc]    : %.2lf%%\n", m_CurProb * 100.0);
-    fprintf(pFile, "Expected Final Pr[Acc]  : %.2lf%%\n", p * 100.0);
+    fprintf(pFile, "Expected Final Pr[Acc]  : 50.00%%\n");
     fprintf(pFile, "Melting Evals           : %d\n", m_MeltCount);
+    if (m_TransitionMethod == TRANS_VANDR) { fprintf(pFile, "Transition Method       : Vanderbilt-Louie\n"); }
+    else { fprintf(pFile, "Transition Method       : Gaussian\n"); }
     fprintf(pFile, "Transition Evals        : %d\n", m_TransCount);
     fprintf(pFile, "Equilibration Evals     : %d\n", m_EquilCount);
     fprintf(pFile, "Total Evals             : %d\n", m_NumSolves);
@@ -792,11 +729,11 @@ void SAAlgorithm::WriteEndingMetrics(void) {
 }
 
 /**************************************************************************************************************************************************************
-SA_Program()
+VSA_Program()
 
-Optimize the model using SA.
+Optimize the model using Vanderbilt-Louie SA.
 **************************************************************************************************************************************************************/
-void SA_Program(int argC, StringType argV[]) {
+void VSA_Program(int argC, StringType argV[]) {
 
    // Get the rank of the process
    int rank;
@@ -805,12 +742,12 @@ void SA_Program(int argC, StringType argV[]) {
    // Determine behavior based on the rank
    if (rank == 0) {
        // This is the primary worker. Setup the algorithm and call the processing routine
-       // Create the simulated annealing algorithm
-       SAAlgorithm *SA = new SAAlgorithm();
+       // Create the Vanderbilt-Louie simulated annealing algorithm
+       VandSA *VSA = new VandSA();
 
        // Begin the primary worker operations. This transfers information to the secondary workers
        // and manages the solution process
-       SA->Optimize();
+       VSA->Optimize();
 
    } else {
        // This is a secondary worker. Create the secondary worker and call the work routine
@@ -822,4 +759,4 @@ void SA_Program(int argC, StringType argV[]) {
 
        // Tear-down is triggered by the primary worker. Perform any additional cleanup actions
    }
-} /* end SA_Program() */
+} /* end VSA_Program() */

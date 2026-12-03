@@ -7,8 +7,8 @@ best solution (cognitive behavior) along with the current best solution of all p
 **************************************************************************************************************************************************************/
 
 // Include the class header
-#include "ParticleSwarm2.h"
-#include "LevenbergAlgorithm2.h"
+#include "ParticleSwarm.h"
+#include "LevenbergAlgorithm.h"
 
 
 /**************************************************************************************************************************************************************
