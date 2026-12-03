@@ -4,6 +4,13 @@
 // Shared Ostrich types (FILE, ProgramType, the String/Array typedefs, DEF_STR_SZ)
 #include "MyHeaderInc.h"
 
+// C++ library types used by the numbered file and population initialization functions
+#include <filesystem>
+#include <optional>
+#include <string_view>
+#include <utility>
+#include <vector>
+
 
 /******************************************************************************
 MPI message tags used when exchanging work between processors.
@@ -137,5 +144,24 @@ double GetBestObjFunc(int np);
 
 // True if no saved solution dominates pF across all nObj objectives
 bool IsNonDominated(double * pF, int nObj);
+
+/******************************************************************************
+Numbered files, named [stem][number][extension] in the working directory, such
+as the per-generation checkpoints OstPsoGeneration_3.txt
+******************************************************************************/
+// Path of the numbered file for a number, in the working directory
+std::filesystem::path NumberedFilePath(std::string_view stem, int number, std::string_view extension);
+
+// Numbered files in the working directory with their numbers, in no particular order
+std::vector<std::pair<int, std::filesystem::path>> ListNumberedFiles(std::string_view stem, std::string_view extension);
+
+/******************************************************************************
+Population initialization methods (InitPopulationMethod in the input file)
+******************************************************************************/
+// Input file name of a method: "random", "quadtree" or "lhs"
+std::string_view PopInitTypeName(int initType);
+
+// Method for an input file name (case-sensitive, lower case); nothing if the name is not a method
+std::optional<int> PopInitTypeFromName(std::string_view name);
 
 #endif /* UTILITY_H */

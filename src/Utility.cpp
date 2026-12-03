@@ -7,6 +7,7 @@
 
 // Character, time and math support: std::tolower, std::chrono, std::pow
 #include <cctype>
+#include <charconv>
 #include <chrono>
 #include <cmath>
 
@@ -22,6 +23,7 @@
 
 // Ownership and string handling: std::unique_ptr, std::string, std::string_view
 #include <memory>
+#include <optional>
 #include <sstream>
 #include <string>
 #include <string_view>
@@ -2258,3 +2260,87 @@ void ExecuteCommandLine(IroncladString cmd, bool isRead, IroncladString fileName
       outFile << paramName << ' ' << buffer.data();
    }
 } /* end ExecuteCommandLine() */
+
+
+/******************************************************************************
+NumberedFilePath()
+
+Return the path of the numbered file [stem][number][extension] in the working
+directory, e.g. NumberedFilePath("OstPsoGeneration_", 3, ".txt") gives
+<working directory>/OstPsoGeneration_3.txt.
+******************************************************************************/
+std::filesystem::path NumberedFilePath(std::string_view stem, int number, std::string_view extension) {
+   // Join the parts of the name and place it in the working directory
+   return std::filesystem::current_path() / (std::string(stem) + std::to_string(number) + std::string(extension));
+} /* end NumberedFilePath() */
+
+/******************************************************************************
+ListNumberedFiles()
+
+Return every file in the working directory named [stem][number][extension],
+paired with its number. Unlike ListOutputFiles(), numbers do not need to be
+consecutive. The files are returned in no particular order.
+******************************************************************************/
+std::vector<std::pair<int, std::filesystem::path>> ListNumberedFiles(std::string_view stem, std::string_view extension) {
+   std::vector<std::pair<int, std::filesystem::path>> files;
+
+   // Scan the working directory; the error_code overload never throws, so an unreadable directory gives an empty list
+   std::error_code error;
+   for (const auto & entry : std::filesystem::directory_iterator(std::filesystem::current_path(), error)) {
+      // Only regular files can be numbered files
+      if (!entry.is_regular_file()) {
+         continue;
+      }
+
+      // The name must start with the stem and end with the extension, with room for a number in between
+      const std::string name = entry.path().filename().string();
+      if (!name.starts_with(stem) || !name.ends_with(extension) || name.size() <= stem.size() + extension.size()) {
+         continue;
+      }
+
+      // The characters between the stem and the extension must form a non-negative integer
+      const std::string_view digits = std::string_view(name).substr(stem.size(), name.size() - stem.size() - extension.size());
+      int number = 0;
+      const auto [end, parseError] = std::from_chars(digits.data(), digits.data() + digits.size(), number);
+      if (parseError != std::errc{} || end != digits.data() + digits.size() || number < 0) {
+         continue;
+      }
+
+      // Keep the file with its number
+      files.emplace_back(number, entry.path());
+   }
+
+   return files;
+} /* end ListNumberedFiles() */
+
+/******************************************************************************
+PopInitTypeName()
+
+Return the input file name of a population initialization method. Unknown
+values are reported as "random", the default method.
+******************************************************************************/
+std::string_view PopInitTypeName(int initType) {
+   // Names match the values accepted for InitPopulationMethod
+   switch (initType) {
+      case QUAD_TREE_INIT: return "quadtree";
+      case LHS_INIT: return "lhs";
+      default: return "random";
+   }
+} /* end PopInitTypeName() */
+
+/******************************************************************************
+PopInitTypeFromName()
+
+Return the population initialization method for an input file name, or
+nothing if the name is not a method. Names are compared as given, so callers
+reading user input should convert it to lower case first.
+******************************************************************************/
+std::optional<int> PopInitTypeFromName(std::string_view name) {
+   // Compare against each of the supported method names
+   if (name == "random") { return RANDOM_INIT; }
+   if (name == "quadtree") { return QUAD_TREE_INIT; }
+   if (name == "lhs") { return LHS_INIT; }
+
+   // The name is not a supported method
+   return std::nullopt;
+} /* end PopInitTypeFromName() */

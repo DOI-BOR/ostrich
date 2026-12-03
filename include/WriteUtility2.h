@@ -21,6 +21,7 @@ Version History
 #include "ParameterGroup.h"
 #include "ObservationGroup.h"
 #include "ObjectiveFunction.h"
+#include <span>
 #include <string>
 
 
@@ -72,6 +73,9 @@ void Write1dSearch2(int count, int max);
 void WriteInnerEval2(int count, int max, char c);
 
 void WriteGrid2(GridStruct * pGrid, int size);
+
+// Formats values in their shortest exact (round-trip) form, separated by single spaces, for files that are read back by OSTRICH
+std::string FormatRoundTrip(std::span<const double> values);
 
 #endif /* WRITE_UTILITY_H */
 

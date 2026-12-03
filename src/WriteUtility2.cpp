@@ -4,6 +4,8 @@
 #include <string>
 #include <cstdio>
 #include <cstring>
+#include <format>
+#include <span>
 
 #include "ParameterABC.h"
 #include "PumpAndTreat.h"
@@ -883,4 +885,28 @@ void WritePreciseNumber2(FILE * pOut, double x)
       default  : fprintf(pOut, "%.6E", x); break;        
    }
 }/* WritePreciseNumber() */
-   
+
+
+/******************************************************************************
+FormatRoundTrip()
+
+Formats values in their shortest exact (round-trip) form, separated by single
+spaces. Reading a value back with ParseDouble() gives exactly the value that
+was written, which the fixed precision formats used for reports do not.
+Used for files that OSTRICH reads back, such as warm start checkpoints.
+******************************************************************************/
+std::string FormatRoundTrip(std::span<const double> values)
+{
+   // Holder for the formatted values
+   std::string text;
+
+   // Append each value, with a space before every value but the first
+   for (std::size_t i = 0; i < values.size(); i++)
+   {
+      // std::format("{}") gives the shortest form that reads back exactly
+      text += (i == 0) ? std::format("{}", values[i]) : std::format(" {}", values[i]);
+   }
+
+   // Return the text to the calling function
+   return text;
+}/* end FormatRoundTrip() */
