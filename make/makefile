@@ -28,28 +28,28 @@ all:
 
 
 ICC_MPI:	$(SRC_FILES_CPP) $(SRC_FILES_C)
-	mpiicpc -std=c++17 -I$(INCLUDE_DIR) $(SRC_FILES_CPP) -o OstrichMPI
+	mpiicpc -std=c++20 -I$(INCLUDE_DIR) $(SRC_FILES_CPP) -o OstrichMPI
 	rm -f *.o
 
 GCC_MPI:	$(SRC_FILES_CPP) $(SRC_FILES_C)
-	mpic++ -I$(INCLUDE_DIR) $(SRC_FILES_CPP) -std=c++17 -o OstrichMPI
+	mpic++ -I$(INCLUDE_DIR) $(SRC_FILES_CPP) -std=c++20 -o OstrichMPI
 	rm -f *.o
 
 ICC:	$(SRC_FILES_CPP) $(SRC_FILES_C)
-	icc  -std=c++17 -I$(INCLUDE_DIR) -I$(MPI_MEM_INCLUDE) $(SRC_FILES_CPP) $(MEM_FILES_C) -o Ostrich
+	icc  -std=c++20 -I$(INCLUDE_DIR) -I$(MPI_MEM_INCLUDE) $(SRC_FILES_CPP) $(MEM_FILES_C) -o Ostrich
 	rm -f *.o
 
 GCC:	$(SRC_FILES_CPP) $(SRC_FILES_C)
-	g++ -I$(INCLUDE_DIR) -I$(MPI_MEM_INCLUDE) $(SRC_FILES_CPP) $(MEM_FILES_C) -std=c++17 -o Ostrich
+	g++ -I$(INCLUDE_DIR) -I$(MPI_MEM_INCLUDE) $(SRC_FILES_CPP) $(MEM_FILES_C) -std=c++20 -o Ostrich
 	rm -f *.o
 
 
 GCC_DB:	$(SRC_FILES_CPP) $(SRC_FILES_C)
-	g++ -I$(INCLUDE_DIR) -I$(MPI_DISK_INCLUDE) $(SRC_FILES_CPP) $(DISK_FILES_C) -std=c++17 -o OstrichDB
+	g++ -I$(INCLUDE_DIR) -I$(MPI_DISK_INCLUDE) $(SRC_FILES_CPP) $(DISK_FILES_C) -std=c++20 -o OstrichDB
 	rm -f *.o
 
 ICC_DB:	$(SRC_FILES_CPP) $(SRC_FILES_C)
-	icc -std=c++17 -I$(INCLUDE_DIR) -I$(MPI_DISK_INCLUDE) $(SRC_FILES_CPP) $(DISK_FILES_C) -o OstrichDB
+	icc -std=c++20 -I$(INCLUDE_DIR) -I$(MPI_DISK_INCLUDE) $(SRC_FILES_CPP) $(DISK_FILES_C) -o OstrichDB
 	rm -f *.o
 
 clean:
