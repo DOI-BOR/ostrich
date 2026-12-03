@@ -6,83 +6,263 @@ The algorithm class is the base class from which all other algorithms inheirit. 
 
 #include "Algorithm.h"
 
+#include <array>
+#include <charconv>
+#include <fstream>
+#include <iterator>
+#include <limits>
+#include <locale>
+#include <optional>
+#include <sstream>
+#include <string_view>
 
-#define JOB_SUCCEDDED (0)
-#define JOB_FAILED    (1)
-#define JOB_TIMED_OUT (2)
 
-//objective function categories passed to PreserveModel output script
-IroncladString ObjFuncBest = "best";
-IroncladString ObjFuncBehavioral = "behavioral";
-IroncladString ObjFuncNonBehavioral = "non-behavioral";
-IroncladString ObjFuncDominated = "dominated";
-IroncladString ObjFuncNonDominated = "non-dominated";
-IroncladString ObjFuncOther = "other";
+namespace {
+
+// Value used to flag alternatives that were not (or could not be) solved
+constexpr double kInfinity = std::numeric_limits<double>::infinity();
+
+// Whitespace as understood by the legacy input parsers
+constexpr std::string_view kWhitespace = " \t\r\n";
+
+/**************************************************************************************************************************************************************
+IsWhitespace()
+
+Returns true if the character is a space, tab, carriage return or line feed.
+**************************************************************************************************************************************************************/
+bool IsWhitespace(char c) {
+    return kWhitespace.find(c) != std::string_view::npos;
+}
+
+/**************************************************************************************************************************************************************
+Trimmed()
+
+Returns a copy of the text without leading or trailing whitespace.
+**************************************************************************************************************************************************************/
+std::string Trimmed(std::string_view text) {
+    // Locate the first and last non-whitespace characters
+    const std::size_t first = text.find_first_not_of(kWhitespace);
+    if (first == std::string_view::npos) {
+        return {};
+    }
+    const std::size_t last = text.find_last_not_of(kWhitespace);
+
+    // Copy the characters between them
+    return std::string(text.substr(first, last - first + 1));
+}
+
+/**************************************************************************************************************************************************************
+ToLower()
+
+Returns a lower case copy of the text.
+**************************************************************************************************************************************************************/
+std::string ToLower(std::string text) {
+    // Use the classic "C" locale so results do not depend on the user's locale settings
+    const std::locale& classic = std::locale::classic();
+    std::ranges::transform(text, text.begin(), [&classic](char c) { return std::tolower(c, classic); });
+    return text;
+}
+
+/**************************************************************************************************************************************************************
+Contains()
+
+Returns true if the text contains the given part.
+**************************************************************************************************************************************************************/
+bool Contains(std::string_view text, std::string_view part) {
+    return text.find(part) != std::string_view::npos;
+}
+
+/**************************************************************************************************************************************************************
+Field()
+
+Returns the whitespace-separated field at the given index (0 = first field), or an empty string if the line has fewer fields.
+**************************************************************************************************************************************************************/
+std::string Field(const std::string& line, int index) {
+    // Stream the line one field at a time
+    std::istringstream stream(line);
+    std::string field;
+
+    // Skip ahead to the requested field
+    for (int entry = 0; entry <= index; entry++) {
+        if (!(stream >> field)) {
+            return {};
+        }
+    }
+    return field;
+}
+
+/**************************************************************************************************************************************************************
+NextFileName()
+
+Reads a file name starting at 'pos'. File names can contain spaces and end at a tab, a ';', the end of the line, or a carriage return / line feed.
+On return 'pos' is positioned after the name (and after the ';' separator, if present).
+**************************************************************************************************************************************************************/
+std::string NextFileName(std::string_view text, std::size_t& pos) {
+    // Skip leading whitespace and separators
+    while (pos < text.size() && (IsWhitespace(text[pos]) || text[pos] == ';')) {
+        pos++;
+    }
+
+    // Read until a non-space whitespace character or a separator is reached
+    const std::size_t start = pos;
+    while (pos < text.size() && (text[pos] == ' ' || !IsWhitespace(text[pos])) && text[pos] != ';') {
+        pos++;
+    }
+    std::string name(text.substr(start, pos - start));
+
+    // Trim trailing spaces (required for Linux compatibility)
+    name.erase(name.find_last_not_of(' ') + 1);
+
+    // Skip past the separator to prevent future parse errors
+    if (pos < text.size() && text[pos] == ';') {
+        pos++;
+    }
+    return name;
+}
+
+/**************************************************************************************************************************************************************
+SendString()
+
+Sends a string, including its terminating null, to an MPI worker.
+**************************************************************************************************************************************************************/
+void SendString(std::string text, int workerRank, int tag) {
+    MPI_Send(text.data(), static_cast<int>(text.size()) + 1, MPI_CHAR, workerRank, tag, MPI_COMM_WORLD);
+}
+
+/**************************************************************************************************************************************************************
+class ConfigFile
+
+Holds the lines of the Ostrich input file in memory and provides the token searches used by the constructor. Each search follows the rules of the
+legacy FindToken(), CheckToken() and GetNxtDataLine() routines: lines starting with '#' are comments, and a token matches any line that contains it.
+**************************************************************************************************************************************************************/
+class ConfigFile {
+public:
+    // Read all lines of the file; exits the program if the file cannot be opened
+    explicit ConfigFile(std::string fileName) : m_FileName(std::move(fileName)) {
+        std::ifstream file(m_FileName);
+        if (!file) {
+            FileOpenFailure("Algorithm::CTOR", m_FileName.c_str());
+        }
+
+        // Store each line, without its line ending
+        for (std::string line; std::getline(file, line);) {
+            m_Lines.push_back(std::move(line));
+        }
+    }
+
+    // Move back to the start of the file
+    void Rewind() { m_Next = 0; }
+
+    // Find the next line containing the token. On success the position moves past that line, otherwise the file is rewound.
+    std::optional<std::string> Check(std::string_view token) {
+        for (std::size_t entry = m_Next; entry < m_Lines.size(); entry++) {
+            const std::string& line = m_Lines[entry];
+
+            // Skip comments and lines without the token
+            if (!line.starts_with('#') && Contains(line, token)) {
+                m_Next = entry + 1;
+                return line;
+            }
+        }
+
+        // Token not found
+        m_Next = 0;
+        return std::nullopt;
+    }
+
+    // Find the next line containing the token; exits the program if the token is missing
+    std::string Find(std::string_view token) {
+        std::optional<std::string> line = Check(token);
+        if (!line) {
+            MissingTokenFailure(std::string(token).c_str(), m_FileName.c_str());
+        }
+        return line.value_or(std::string());
+    }
+
+    // Return the next trimmed line that is neither blank nor a comment; exits the program at the end of the file
+    std::string Next() {
+        while (m_Next < m_Lines.size()) {
+            std::string line = Trimmed(m_Lines[m_Next++]);
+            if (!line.empty() && !line.starts_with('#')) {
+                return line;
+            }
+        }
+
+        // Ran out of lines
+        EndOfFileFailure("GetNxtDataLine", m_FileName.c_str());
+        return {};
+    }
+
+private:
+    std::string m_FileName;               // Name of the file, used in error messages
+    std::vector<std::string> m_Lines;     // Lines of the file
+    std::size_t m_Next = 0;               // Index of the next line to search
+};
+
+/**************************************************************************************************************************************************************
+IsYes()
+
+Returns true if the second field of the line starts with "yes" (any case).
+**************************************************************************************************************************************************************/
+bool IsYes(const std::string& line) {
+    return ToLower(Field(line, 1)).starts_with("yes");
+}
+
+} // namespace
 
 
 /**************************************************************************************************************************************************************
  default CTOR
 **************************************************************************************************************************************************************/
-Algorithm::Algorithm(void) {
-    FilePair* pFilePair;
-    char* line;
-    char tmp1[DEF_STR_SZ];
-    char tmp2[DEF_STR_SZ];
-    char tmp3[DEF_STR_SZ];
-    FILE* pInFile;
-    int id, i, j;
-    bool quoteWrap; //if true, then executable must be wrapped in quotes
-
+Algorithm::Algorithm() {
 
     // Get the current directory and the input filename
-    IroncladString inFileName = GetInFileName();
-    UnmoveableString pDirName = GetExeDirName();
+    const std::string inFileName = GetInFileName();
+    UnmoveableString exeDirName = GetExeDirName();
 
-    // Open the input file
-    pInFile = fopen(inFileName, "r");
-    
-    // Check that the input file is available
-    if (pInFile == NULL) {
-        FileOpenFailure("Algorithm::CTOR", inFileName);
-    }
+    // Read the input file into memory
+    ConfigFile config(inFileName);
 
-    /* 
+    /*
     --------------------------------------------------------------------------------------------------------------------------
     Verify the structure of the input file
     --------------------------------------------------------------------------------------------------------------------------
     */
     // Check the input file for critical entries which have no reasonable defaults
-    FindToken(pInFile, "BeginFilePairs", inFileName);
-    FindToken(pInFile, "EndFilePairs", inFileName);
-    rewind(pInFile);
-    FindToken(pInFile, "ModelExecutable", inFileName);
+    config.Find("BeginFilePairs");
+    config.Find("EndFilePairs");
+    config.Rewind();
+    config.Find("ModelExecutable");
 
     /*
     --------------------------------------------------------------------------------------------------------------------------
     Read in and create the directory from which the model will be run.
     --------------------------------------------------------------------------------------------------------------------------
     */
-    rewind(pInFile);
-    if ((CheckToken(pInFile, "ModelSubdir", inFileName) == true) ||
-        (CheckToken(pInFile, "ModelSubDir", inFileName) == true)) {
-        line = GetCurDataLine();
-        MyTrim(line);
-        if (strlen(line) < 12) {
+    config.Rewind();
+    std::optional<std::string> subdirLine = config.Check("ModelSubdir");
+    if (!subdirLine) {
+        subdirLine = config.Check("ModelSubDir");
+    }
+
+    if (subdirLine) {
+        // The directory follows the 11 character token
+        const std::string line = Trimmed(*subdirLine);
+        if (line.size() < 12) {
             LogError(ERR_IN_PARSE, "Bad ModelSubdir");
             ExitProgram(1);
         }
-        strcpy(tmp1, &line[11]);
-        
-        //strip whitespace
-        MyTrim(tmp1);
+        std::string subdir = Trimmed(std::string_view(line).substr(11));
 
-        //strip quotes
-        if (tmp1[0] == '"') { tmp1[0] = ' '; }
-        if (tmp1[strlen(tmp1) - 1] == '"') { tmp1[strlen(tmp1) - 1] = ' '; }
-        MyTrim(tmp1);
-        
-        strcpy(pDirName, tmp1);
-        strcpy(m_DirPrefix, tmp1);
+        // Strip surrounding quotes
+        if (subdir.starts_with('"')) { subdir.erase(0, 1); }
+        if (subdir.ends_with('"')) { subdir.pop_back(); }
+        subdir = Trimmed(subdir);
+
+        // Store into the shared executable directory buffer and the worker prefix
+        const std::size_t count = subdir.copy(exeDirName, DEF_STR_SZ - 1);
+        exeDirName[count] = '\0';
+        m_DirPrefix = subdir;
     }
 
 
@@ -91,19 +271,20 @@ Algorithm::Algorithm(void) {
     Setup the executable to be called during the OSTRICH run
     --------------------------------------------------------------------------------------------------------------------------
     */
-    rewind(pInFile);
-    FindToken(pInFile, "ModelExecutable", inFileName);
-    line = GetCurDataLine();
+    config.Rewind();
+    const std::string execLine = config.Find("ModelExecutable");
 
-    i = ExtractString(line, tmp2);
-    i = ValidateExtraction(i, 1, 1, "Model()");
-    i = ExtractFileName(&(line[i]), tmp1);
+    // The command follows the first space or tab after the token
+    const std::size_t tokenStart = execLine.find_first_not_of(" \t");
+    const std::size_t tokenEnd = execLine.find_first_of(kWhitespace, tokenStart);
+    if (tokenEnd == std::string::npos || execLine[tokenEnd] == '\r' || execLine[tokenEnd] == '\n') {
+        LogError(ERR_FILE_IO, "Model() : Unexpected end of input");
+        ExitProgram(1);
+    }
 
-    int len = (int)strlen(tmp1) + 1;
-    m_ExecCmd = new char[len];
-    MEM_CHECK(m_ExecCmd);
-
-    strcpy(m_ExecCmd, tmp1);
+    // Read the (possibly space-containing) executable name
+    std::size_t execPos = tokenEnd;
+    m_ExecCmd = NextFileName(execLine, execPos);
 
 
     /*
@@ -111,11 +292,10 @@ Algorithm::Algorithm(void) {
     Read in the 'File Pairs': a set of template files and their model equivalents.
     --------------------------------------------------------------------------------------------------------------------------
     */
-    rewind(pInFile);
-    FindToken(pInFile, "BeginFilePairs", inFileName);
-    line = GetNxtDataLine(pInFile, inFileName);
-    while (strstr(line, "EndFilePairs") == NULL) {
-        if ((strstr(line, ";") == NULL) && (strstr(line, "\t") == NULL)) {
+    config.Rewind();
+    config.Find("BeginFilePairs");
+    for (std::string line = config.Next(); !Contains(line, "EndFilePairs"); line = config.Next()) {
+        if (!Contains(line, ";") && !Contains(line, "\t")) {
             LogError(ERR_FILE_IO, "Model::CTOR(): missing separator (;) in file pair.");
         }
 
@@ -124,16 +304,13 @@ Algorithm::Algorithm(void) {
         Read in file pairs, taking care to preserve full path, even in the presence of long and space-separated filenames.
         ----------------------------------------------------------------------------------------------------------------------
         */
-        //first file in pair.....
-        i = ExtractFileName(line, tmp1);
-        i = ExtractFileName(&(line[i]), tmp2);
+        // Template file, then model input file
+        std::size_t pos = 0;
+        std::string templateName = NextFileName(line, pos);
+        std::string modelName = NextFileName(line, pos);
 
         // Push back into the vector of file pairs
-        std::vector<std::string> filePair{ tmp1, tmp2 };
-        fileListPairs.push_back(filePair);
-
-        // Get the next line of data
-        line = GetNxtDataLine(pInFile, inFileName);
+        fileListPairs.push_back({ std::move(templateName), std::move(modelName) });
     }
 
     /*
@@ -141,28 +318,17 @@ Algorithm::Algorithm(void) {
     Read in any extra model files, these will need to be copied to the model subdirectory.
     --------------------------------------------------------------------------------------------------------------------------
     */
-    rewind(pInFile);
-    if (CheckToken(pInFile, "BeginExtraFiles", inFileName) == true) {
+    config.Rewind();
+    if (config.Check("BeginExtraFiles")) {
         //make sure end token exists
-        FindToken(pInFile, "EndExtraFiles", inFileName);
-        rewind(pInFile);
-        FindToken(pInFile, "BeginExtraFiles", inFileName);
+        config.Find("EndExtraFiles");
+        config.Rewind();
+        config.Find("BeginExtraFiles");
 
-        line = GetNxtDataLine(pInFile, inFileName);
-        while (strstr(line, "EndExtraFiles") == NULL) {
-            //extra file
-            ExtractFileName(line, tmp1);
-
-            // add to cleanup list
-            if (m_pFileCleanupList == NULL) {
-                m_pFileCleanupList = new FileList(tmp1);
-            }
-            else {
-                m_pFileCleanupList->Insert(tmp1);
-            }
-            
-            // Get the next data line
-            line = GetNxtDataLine(pInFile, inFileName);
+        for (std::string line = config.Next(); !Contains(line, "EndExtraFiles"); line = config.Next()) {
+            // Extra file
+            std::size_t pos = 0;
+            AddToCleanupList(NextFileName(line, pos));
         }
     }
 
@@ -171,46 +337,31 @@ Algorithm::Algorithm(void) {
     Read in any extra model folders, these will need to be copied (along with their contects) to the model subdirectory.
     --------------------------------------------------------------------------------------------------------------------------
     */
-    rewind(pInFile);
-    if (CheckToken(pInFile, "BeginExtraDirs", inFileName) == true) {
+    config.Rewind();
+    if (config.Check("BeginExtraDirs")) {
         //make sure end token exists
-        FindToken(pInFile, "EndExtraDirs", inFileName);
-        rewind(pInFile);
-        FindToken(pInFile, "BeginExtraDirs", inFileName);
+        config.Find("EndExtraDirs");
+        config.Rewind();
+        config.Find("BeginExtraDirs");
 
-        line = GetNxtDataLine(pInFile, inFileName);
-        while (strcmp(line, "EndExtraDirs") != 0) {
-            //extra dir
-            ExtractFileName(line, tmp1);
+        for (std::string line = config.Next(); line != "EndExtraDirs"; line = config.Next()) {
+            // Extra dir
+            std::size_t pos = 0;
+            const std::string extraDir = NextFileName(line, pos);
 
-            // Move all entries in the directory
-            if (pDirName[0] != '.') {
-                // Construct the path to the source source
-                std::filesystem::path sourcePath = std::filesystem::current_path() /= tmp1;
+            // Copy the directory contents only when running in a model subdirectory
+            if (exeDirName[0] != '.') {
+                // Construct the path to the source directory
+                const std::filesystem::path currentPath = std::filesystem::current_path();
+                const std::filesystem::path sourcePath = currentPath / extraDir;
 
-                // Get a list of files in the source directory
-                std::vector<std::string> sourceFiles;
+                // Add every file within the directory (relative to the current directory) to the cleanup list
                 for (const auto& entry : std::filesystem::recursive_directory_iterator(sourcePath)) {
-                    if (!std::filesystem::is_directory(entry.path())) {
-                        std::filesystem::path partialPath = entry.path().lexically_relative(std::filesystem::current_path());
-                        sourceFiles.push_back(partialPath.string());
-                    }
-                }
-
-                // Add files within the directory to the cleanup list
-                for (int entry = 0; entry < sourceFiles.size(); entry++) {
-                    // add to cleanup list
-                    if (m_pFileCleanupList == NULL) {
-                        m_pFileCleanupList = new FileList(&sourceFiles[entry][0]);
-                    }
-                    else {
-                        m_pFileCleanupList->Insert(&sourceFiles[entry][0]);
+                    if (!entry.is_directory()) {
+                        AddToCleanupList(entry.path().lexically_relative(currentPath).string());
                     }
                 }
             }
-
-            // Get the next data line
-            line = GetNxtDataLine(pInFile, inFileName);
         }
     }
 
@@ -220,12 +371,9 @@ Algorithm::Algorithm(void) {
     --------------------------------------------------------------------------------------------------------------------------
     */
     // todo: reenable this functionality
-    rewind(pInFile);
-    if (CheckToken(pInFile, "DisklessModel", inFileName) == true) {
-        line = GetCurDataLine();
-        sscanf(line, "%s %s", tmp1, tmp2);
-        MyStrLwr(tmp2);
-        if (strncmp(tmp2, "yes", 3) == 0) { m_bDiskless = true; }
+    config.Rewind();
+    if (const std::optional<std::string> line = config.Check("DisklessModel")) {
+        if (IsYes(*line)) { m_bDiskless = true; }
     }
 
     /*
@@ -233,12 +381,9 @@ Algorithm::Algorithm(void) {
     Read in solve on primary options
     --------------------------------------------------------------------------------------------------------------------------
     */
-    rewind(pInFile);
-    if (CheckToken(pInFile, "SolveOnPrimary", inFileName) == true) {
-        line = GetCurDataLine();
-        sscanf(line, "%s %s", tmp1, tmp2);
-        MyStrLwr(tmp2);
-        if (strncmp(tmp2, "yes", 3) == 0) { m_bSolveOnPrimary = true; }
+    config.Rewind();
+    if (const std::optional<std::string> line = config.Check("SolveOnPrimary")) {
+        if (IsYes(*line)) { m_bSolveOnPrimary = true; }
     }
 
     /*
@@ -246,34 +391,26 @@ Algorithm::Algorithm(void) {
     Read in the name of the batch file to run whenever a new 'best' solution is found.
     --------------------------------------------------------------------------------------------------------------------------
     */
-    rewind(pInFile);
-    if (CheckToken(pInFile, "PreserveBestModel", inFileName) == true) {
-        line = GetCurDataLine();
+    config.Rewind();
+    if (const std::optional<std::string> line = config.Check("PreserveBestModel")) {
         //line format = 'PreserveBestModel   <var>'
-        /*--------------------------------------------------------------------------------------------------------------------
-        Read in executable, taking care to preserve full path, even in the presence of long and space-separated filenames.
-        ----------------------------------------------------------------------------------------------------------------------
-        */
-        line = GetCurDataLine();
-        sscanf(line, "%s %s", tmp1, tmp2);
-        MyStrLwr(tmp2);
-        MyTrim(tmp2);
+        const std::string setting = ToLower(Field(*line, 1));
 
-        if (strcmp(tmp2, "yes") == 0) {
+        if (setting == "yes") {
             m_bPreserveModelBest = true;
         }
-        else if (strcmp(tmp2, "no") == 0) {
+        else if (setting == "no") {
             m_bPreserveModelBest = false;
         }
         else {
             // Convert the input command to a path
-            std::filesystem::path preserveInput = tmp2;
+            std::filesystem::path preserveInput = setting;
 
             // Check that the script exists
             if (!std::filesystem::exists(preserveInput)) {
-                sprintf(tmp1, "File for preserving model best output (|%s|) not found", tmp2);
-                std::cout << tmp1 << std::endl;
-                LogError(ERR_FILE_IO, tmp1);
+                const std::string message = "File for preserving model best output (|" + setting + "|) not found";
+                std::cout << message << std::endl;
+                LogError(ERR_FILE_IO, message.c_str());
                 ExitProgram(1);
             }
 
@@ -289,17 +426,15 @@ Algorithm::Algorithm(void) {
     --------------------------------------------------------------------------------------------------------------------------
     */
     // todo: reenable this functionality
-    rewind(pInFile);
-    if (CheckToken(pInFile, "ObjectiveFunction", inFileName) == true) {
-        line = GetCurDataLine();
-        sscanf(line, "%s %s", tmp1, tmp2);
-        MyStrLwr(tmp2);
-        if (strstr(tmp2, "user") != NULL) { m_ObjFuncId = OBJ_FUNC_USER; }
-        else if (strstr(tmp2, "sawe") != NULL) { m_ObjFuncId = OBJ_FUNC_SAWE; }
-        else if (strstr(tmp2, "wsse") != NULL) { m_ObjFuncId = OBJ_FUNC_WSSE; }
-        else if (strstr(tmp2, "pato") != NULL) { m_ObjFuncId = OBJ_FUNC_PATO; }
-        else if (strstr(tmp2, "gcop") != NULL) { m_ObjFuncId = OBJ_FUNC_GCOP; }
-    } 
+    config.Rewind();
+    if (const std::optional<std::string> line = config.Check("ObjectiveFunction")) {
+        const std::string name = ToLower(Field(*line, 1));
+        if (Contains(name, "user")) { m_ObjFuncId = OBJ_FUNC_USER; }
+        else if (Contains(name, "sawe")) { m_ObjFuncId = OBJ_FUNC_SAWE; }
+        else if (Contains(name, "wsse")) { m_ObjFuncId = OBJ_FUNC_WSSE; }
+        else if (Contains(name, "pato")) { m_ObjFuncId = OBJ_FUNC_PATO; }
+        else if (Contains(name, "gcop")) { m_ObjFuncId = OBJ_FUNC_GCOP; }
+    }
 
     /*
     --------------------------------------------------------------------------------------------------------------------------
@@ -307,12 +442,9 @@ Algorithm::Algorithm(void) {
     --------------------------------------------------------------------------------------------------------------------------
     */
     // todo: reenable this functionality
-    /*rewind(pInFile);
-    if (CheckToken(pInFile, "CheckSensitivities", inFileName) == true) {
-        line = GetCurDataLine();
-        sscanf(line, "%s %s", tmp1, tmp2);
-        MyStrLwr(tmp2);
-        if (strncmp(tmp2, "yes", 3) == 0) { m_bCheckGlobalSens = true; }
+    /*config.Rewind();
+    if (const std::optional<std::string> line = config.Check("CheckSensitivities")) {
+        if (IsYes(*line)) { m_bCheckGlobalSens = true; }
     }*/
 
     /*
@@ -321,12 +453,9 @@ Algorithm::Algorithm(void) {
     --------------------------------------------------------------------------------------------------------------------------
     */
     // todo: reenable this functionality
-    /*rewind(pInFile);
-    if (CheckToken(pInFile, "SurrogateApproach", inFileName) == true) {
-        line = GetCurDataLine();
-        sscanf(line, "%s %s", tmp1, tmp2);
-        MyStrLwr(tmp2);
-        if (strncmp(tmp2, "yes", 3) == 0) { m_bUseSurrogates = true; }
+    /*config.Rewind();
+    if (const std::optional<std::string> line = config.Check("SurrogateApproach")) {
+        if (IsYes(*line)) { m_bUseSurrogates = true; }
     }*/
 
     /*
@@ -334,14 +463,11 @@ Algorithm::Algorithm(void) {
     Read in flag to use SuperMUSE
     --------------------------------------------------------------------------------------------------------------------------
     */
-    // todo: reenable this functionality
-    /*rewind(pInFile);
-    bool bSMUSE = false;
-    if (CheckToken(pInFile, "SuperMUSE", inFileName) == true) {
-        line = GetCurDataLine();
-        sscanf(line, "%s %s", tmp1, tmp2);
-        MyStrLwr(tmp2);
-        if (strncmp(tmp2, "yes", 3) == 0) {
+    // todo: reenable this functionality (InitSuperMUSE() still reads the input file through a FILE*)
+    /*bool bSMUSE = false;
+    config.Rewind();
+    if (const std::optional<std::string> line = config.Check("SuperMUSE")) {
+        if (IsYes(*line)) {
             EnableSuperMUSE();
             InitSuperMUSE(pInFile, (ModelABC*)this);
             bSMUSE = true;
@@ -350,54 +476,48 @@ Algorithm::Algorithm(void) {
 
     /*
     --------------------------------------------------------------------------------------------------------------------------
-    Read in flag to preserve model output files. 
+    Read in flag to preserve model output files.
     --------------------------------------------------------------------------------------------------------------------------
     */
-    rewind(pInFile);
-    if (CheckToken(pInFile, "PreserveModelOutput", inFileName) == true) {
-        line = GetCurDataLine();
-        sscanf(line, "%s %s", tmp1, tmp2);
-        MyStrLwr(tmp2);
-        MyTrim(tmp2);
+    config.Rewind();
+    if (const std::optional<std::string> line = config.Check("PreserveModelOutput")) {
+        const std::string setting = ToLower(Field(*line, 1));
 
-        if (strcmp(tmp2, "yes") == 0) {
+        if (setting == "yes") {
             m_bPreserveModelOutput = true;
 
-        } else if (strcmp(tmp2, "no") == 0) {
+        } else if (setting == "no") {
             m_bPreserveModelOutput = false;
 
-        } else { 
+        } else {
             // Convert the input command to a path
-            std::filesystem::path preserveInput = tmp2;
+            std::filesystem::path preserveInput = setting;
 
             // Check that the script exists
             if (!std::filesystem::exists(preserveInput)) {
-                sprintf(tmp1, "File for preserving model output (|%s|) not found", tmp2);
-                std::cout << tmp1 << std::endl;
-                LogError(ERR_FILE_IO, tmp1);
+                const std::string message = "File for preserving model output (|" + setting + "|) not found";
+                std::cout << message << std::endl;
+                LogError(ERR_FILE_IO, message.c_str());
                 ExitProgram(1);
             }
 
             // Set the variables into the class fields
             m_bPreserveModelOutput = true;
             m_PreserveOutputCmd = preserveInput;
-        } 
+        }
     }
 
     /*
     --------------------------------------------------------------------------------------------------------------------------
-    Read in warm start flag. This only applies if we want to restart Ostrich from a previously aborted or interrupted run in 
+    Read in warm start flag. This only applies if we want to restart Ostrich from a previously aborted or interrupted run in
     which the OstModel0.txt file has been preserved.
     --------------------------------------------------------------------------------------------------------------------------
     */
     // TODO: rework this process
-    rewind(pInFile);
-    if (CheckToken(pInFile, "WarmStart", inFileName) == true) {
-        line = GetCurDataLine();
-        sscanf(line, "%s %s", tmp1, tmp2);
-        MyStrLwr(tmp2);
-        if (strncmp(tmp2, "yes", 3) == 0) {
-            std::cout << "Warm Start has been activated" << std::endl;;
+    config.Rewind();
+    if (const std::optional<std::string> line = config.Check("WarmStart")) {
+        if (IsYes(*line)) {
+            std::cout << "Warm Start has been activated" << std::endl;
             std::cout << "Ostrich will resume a pervious search" << std::endl;
 
             m_bWarmStart = true;
@@ -406,17 +526,14 @@ Algorithm::Algorithm(void) {
 
     /*
     --------------------------------------------------------------------------------------------------------------------------
-    Read in caching flag. This only applies if we want to search the history of model evaluations (stored in OstModel0.txt) 
-    prior to running the model. If the candidate solution has already been evaluated, it will be found in the cache and so we 
+    Read in caching flag. This only applies if we want to search the history of model evaluations (stored in OstModel0.txt)
+    prior to running the model. If the candidate solution has already been evaluated, it will be found in the cache and so we
     won't have to run the model.
     --------------------------------------------------------------------------------------------------------------------------
     */
-    rewind(pInFile);
-    if (CheckToken(pInFile, "Caching", inFileName) == true) {
-        line = GetCurDataLine();
-        sscanf(line, "%s %s", tmp1, tmp2);
-        MyStrLwr(tmp2);
-        if (strncmp(tmp2, "yes", 3) == 0) {
+    config.Rewind();
+    if (const std::optional<std::string> line = config.Check("Caching")) {
+        if (IsYes(*line)) {
             m_bCaching = true;
         }
     }
@@ -426,10 +543,21 @@ Algorithm::Algorithm(void) {
     Read in number of digits of precision in I/O.
     --------------------------------------------------------------------------------------------------------------------------
     */
-    rewind(pInFile);
-    if (CheckToken(pInFile, "NumDigitsOfPrecision", inFileName) == true) {
-        line = GetCurDataLine();
-        sscanf(line, "%s %d", tmp1, &m_Precision);
+    config.Rewind();
+    if (const std::optional<std::string> line = config.Check("NumDigitsOfPrecision")) {
+        // Parse the leading integer of the second field (an optional '+' sign is allowed)
+        const std::string value = Field(*line, 1);
+        const char* first = value.data();
+        const char* last = value.data() + value.size();
+        if (first != last && *first == '+') { first++; }
+
+        // Keep the current setting if the value is not a number
+        int precision = 0;
+        if (std::from_chars(first, last, precision).ec == std::errc()) {
+            m_Precision = precision;
+        }
+
+        // Check that the precision is in range
         if ((m_Precision < 1) || (m_Precision > 32)) {
             LogError(ERR_FILE_IO, "Invalid precision setting - defaulting to 6 digits.");
             m_Precision = 6;
@@ -442,18 +570,14 @@ Algorithm::Algorithm(void) {
     --------------------------------------------------------------------------------------------------------------------------
     */
     // todo: reenable this functionality
-    /*char tscp[DEF_STR_SZ];
-    rewind(pInFile);
-    if (CheckToken(pInFile, "TelescopingStrategy", inFileName) == true) {
-        line = GetCurDataLine();
-        sscanf(line, "%s %s", tmp1, tscp);
-
-        MyStrLwr(tscp);
-        if (strcmp(tscp, "convex-power") == 0) m_Telescope = TSCOPE_PVEX;
-        if (strcmp(tscp, "convex") == 0) m_Telescope = TSCOPE_CVEX;
-        if (strcmp(tscp, "linear") == 0) m_Telescope = TSCOPE_LINR;
-        if (strcmp(tscp, "concave") == 0) m_Telescope = TSCOPE_CAVE;
-        if (strcmp(tscp, "delayed-concave") == 0) m_Telescope = TSCOPE_DCVE;
+    /*config.Rewind();
+    if (const std::optional<std::string> line = config.Check("TelescopingStrategy")) {
+        const std::string tscp = ToLower(Field(*line, 1));
+        if (tscp == "convex-power") m_Telescope = TSCOPE_PVEX;
+        if (tscp == "convex") m_Telescope = TSCOPE_CVEX;
+        if (tscp == "linear") m_Telescope = TSCOPE_LINR;
+        if (tscp == "concave") m_Telescope = TSCOPE_CAVE;
+        if (tscp == "delayed-concave") m_Telescope = TSCOPE_DCVE;
     }*/
 
     /*
@@ -464,22 +588,17 @@ Algorithm::Algorithm(void) {
     // todo: reenable this functionality
     bool bBoxCox = false;
     double boxCoxValue = 1.00;
-    /*char boxcox[DEF_STR_SZ];
-    rewind(pInFile);
-    if (CheckToken(pInFile, "BoxCoxTransformation", inFileName) == true) {
-        line = GetCurDataLine();
-        sscanf(line, "%s %s", tmp1, boxcox);
-        MyStrLwr(boxcox);
-        if (strcmp(boxcox, "extract") == 0) {
+    /*config.Rewind();
+    if (const std::optional<std::string> line = config.Check("BoxCoxTransformation")) {
+        const std::string boxcox = ToLower(Field(*line, 1));
+        if (boxcox == "extract") {
             boxCoxValue = ExtractBoxCoxValue();
         }
         else {
-            boxCoxValue = atof(boxcox);
+            boxCoxValue = std::stod(boxcox);
         }
         bBoxCox = true;
     }
-
-    fclose(pInFile);
 
     if (bSMUSE) CleanSuperMUSE();*/
 
@@ -492,7 +611,6 @@ Algorithm::Algorithm(void) {
     */
     NEW_PRINT("ParameterGroup", 1);
     m_pParamGroup = new ParameterGroup(true);
-    MEM_CHECK(m_pParamGroup);
 
     //check bounds on parameter group
     m_pParamGroup->CheckBounds();
@@ -500,7 +618,6 @@ Algorithm::Algorithm(void) {
     if ((m_ObjFuncId == OBJ_FUNC_WSSE) || (m_ObjFuncId == OBJ_FUNC_SAWE)) {
         NEW_PRINT("ObservationGroup", 1);
         m_pObsGroup = new ObservationGroup();
-        MEM_CHECK(m_pObsGroup);
     }
 
     //setup the objective function
@@ -520,18 +637,14 @@ Algorithm::Algorithm(void) {
         NEW_PRINT("GCOP", 1);
         m_pObjFunc = new GCOP(m_pParamGroup);
     }
-    else {/* OBJ_FUNC_USER) */ 
+    else {/* OBJ_FUNC_USER) */
         NEW_PRINT("USER", 1);
         m_pObjFunc = new UserObjFunc(GetOstExeOut());
     }
-    MEM_CHECK(m_pObjFunc);
 
-    if (m_pObjFunc->CalcMultiObjFunc(NULL, -1) > 1) {
+    if (m_pObjFunc->CalcMultiObjFunc(nullptr, -1) > 1) {
         m_bMultiObjProblem = true;
     }
-
-
-
 
 
     /*
@@ -545,55 +658,60 @@ Algorithm::Algorithm(void) {
 
     CheckGlobalSensitivity();
 
-    pInFile = fopen(inFileName, "r");
-    if (pInFile == NULL) {
-        FileOpenFailure("Model::CTOR", inFileName);
-    }
-
-    if (CheckToken(pInFile, "BeginParameterCorrection", inFileName) == true) {
+    config.Rewind();
+    if (config.Check("BeginParameterCorrection")) {
         m_pParameterCorrection = new ParameterCorrection(m_pParamGroup);
     }
-    fclose(pInFile);
     */
 
     IncCtorCount();
 
-} 
+}
 
 /***************************************************************************************************************************************************************
 Free up memory.
 **************************************************************************************************************************************************************/
-void Algorithm::Destroy(void) {
+void Algorithm::Destroy() {
     delete m_pObsGroup;
     delete m_pParamGroup;
     delete m_pParameterCorrection;
     delete m_pObjFunc;
-    delete[] m_ExecCmd;
-    delete[] m_CurMultiObjF;
     m_bPreserveModelBest = false;
     delete m_pDecision;
 
-    if (m_pFileCleanupList != NULL) {
-        IroncladString dirName = GetExeDirName();
-        if (dirName[0] != '.') {
-            //m_pFileCleanupList->Cleanup(dirName, m_DirPrefix, 0);
-        }
-        delete m_pFileCleanupList;
-    }
+    // Free the list of extra files (todo: m_pFileCleanupList->Cleanup(GetExeDirName(), m_DirPrefix, 0) is disabled)
+    delete m_pFileCleanupList;
 
     //cleanup diskless data if needed
-    DisklessIsotherm(NULL, NULL);
-    DisklessMcCammon(NULL, NULL);
+    DisklessIsotherm(nullptr, nullptr);
+    DisklessMcCammon(nullptr, nullptr);
 
     IncDtorCount();
 }
 
 
 /**************************************************************************************************************************************************************
+AddToCleanupList()
+
+Adds a file to the list of extra files that are copied to (and later cleaned from) the model subdirectory.
+**************************************************************************************************************************************************************/
+void Algorithm::AddToCleanupList(const std::string& fileName) {
+    if (m_pFileCleanupList == nullptr) {
+        // First entry creates the list
+        m_pFileCleanupList = new FileList(fileName.c_str());
+    }
+    else {
+        // Later entries are appended
+        m_pFileCleanupList->Insert(fileName.c_str());
+    }
+}
+
+
+/**************************************************************************************************************************************************************
 PerformParameterCorrections()
 **************************************************************************************************************************************************************/
-void Algorithm::PerformParameterCorrections(void) {
-    if (m_pParameterCorrection != NULL) m_pParameterCorrection->Execute();
+void Algorithm::PerformParameterCorrections() {
+    if (m_pParameterCorrection != nullptr) { m_pParameterCorrection->Execute(); }
 }/* end PerformParameterCorrections() */
 
 
@@ -602,7 +720,7 @@ GetObjectiveFunctionString()
 
 Returns the objective function string indicating its type
 **************************************************************************************************************************************************************/
-UnchangeableString Algorithm::GetObjectiveFunctionString(void) {
+UnchangeableString Algorithm::GetObjectiveFunctionString() {
     return m_pObjFunc->GetObjFuncStr();
 }
 
@@ -611,16 +729,16 @@ GetObjFuncPtr()
 
 Returns a pointer to the objective function.
 **************************************************************************************************************************************************************/
-ObjectiveFunction* Algorithm::GetObjFuncPtr(void) {
+ObjectiveFunction* Algorithm::GetObjFuncPtr() {
     return m_pObjFunc;
-} 
+}
 
 /**************************************************************************************************************************************************************
 GetObsGroupPtr()
 
 Returns the observation group pointer
 **************************************************************************************************************************************************************/
-ObservationGroup* Algorithm::GetObsGroupPtr(void) {
+ObservationGroup* Algorithm::GetObsGroupPtr() {
     return m_pObsGroup;
 }
 
@@ -629,7 +747,7 @@ GetParamGroupPtr()
 
 Returns the parameter group pointer.
 **************************************************************************************************************************************************************/
-ParameterGroup* Algorithm::GetParamGroupPtr(void) {
+ParameterGroup* Algorithm::GetParamGroupPtr() {
     return m_pParamGroup;
 }
 
@@ -640,9 +758,9 @@ MPI Communication - ConfigureWorkerDirectory()
 Sends the worker subdirectory stem from the primary to the secondary worker
 **************************************************************************************************************************************************************/
 void Algorithm::ConfigureWorkerDirectory(int workerRank) {
-    
+
     // Send the worker file stem to the secondary worker
-    MPI_Send(m_DirPrefix, strlen(m_DirPrefix) + 1, MPI_CHAR, workerRank, tag_directory, MPI_COMM_WORLD);
+    SendString(m_DirPrefix, workerRank, tag_directory);
 }
 
 /**************************************************************************************************************************************************************
@@ -652,9 +770,9 @@ Sends the worker solve command from the primary to the secondary worker
 **************************************************************************************************************************************************************/
 void Algorithm::ConfigureWorkerSolveCommand(int workerRank) {
 
-    // Send the worker file stem to the secondary worker
-    MPI_Send(m_ExecCmd, strlen(m_ExecCmd) + 1, MPI_CHAR, workerRank, tag_solve, MPI_COMM_WORLD);
-    
+    // Send the solve command to the secondary worker
+    SendString(m_ExecCmd, workerRank, tag_solve);
+
 }
 
 /**************************************************************************************************************************************************************
@@ -684,21 +802,25 @@ void Algorithm::ConfigureWorkerArchiveCommand(int workerRank, bool bMPI) {
     // Define the variable that will be sent to the workers
     int sendValue;
 
+    // Custom archive commands, if any
+    const std::string outputCommand = m_PreserveOutputCmd.string();
+    const std::string bestCommand = m_PreserveBestCmd.string();
+
     // Send information to preserve the individual model runs
     if (!m_bPreserveModelOutput) {
         // Model will not be preserved
         sendValue = 0;
-        
+
         if (bMPI) {
             // Send configuration to MPI worker
             MPI_Send(&sendValue, 1, MPI_INT, workerRank, tag_archive, MPI_COMM_WORLD);
 
         } else {
             // Set configuration to the local primary worker
-            m_primaryWorker.SetWorkerPreserveArchiveCommand(sendValue, m_PreserveOutputCmd.string());
+            m_primaryWorker.SetWorkerPreserveArchiveCommand(sendValue, outputCommand);
         }
-        
-    } else if (m_bPreserveModelOutput && m_PreserveOutputCmd.string().length() == 0) {
+
+    } else if (outputCommand.empty()) {
         // Model will be preserved with the the standard full archive method
         sendValue = 1;
 
@@ -708,10 +830,10 @@ void Algorithm::ConfigureWorkerArchiveCommand(int workerRank, bool bMPI) {
 
         } else {
             // Set configuration to the local primary worker
-            m_primaryWorker.SetWorkerPreserveArchiveCommand(sendValue, m_PreserveOutputCmd.string());
-        } 
+            m_primaryWorker.SetWorkerPreserveArchiveCommand(sendValue, outputCommand);
+        }
 
-    } else if (m_bPreserveModelOutput && m_PreserveOutputCmd.string().length() > 0) {
+    } else {
         // Model will be preserved with a custom archive command
         sendValue = 2;
 
@@ -719,11 +841,11 @@ void Algorithm::ConfigureWorkerArchiveCommand(int workerRank, bool bMPI) {
         if (bMPI) {
             // Send configuration to MPI worker
             MPI_Send(&sendValue, 1, MPI_INT, workerRank, tag_archive, MPI_COMM_WORLD);
-            MPI_Send(&m_PreserveOutputCmd.string()[0], m_PreserveOutputCmd.string().length() + 1, MPI_CHAR, workerRank, tag_archive, MPI_COMM_WORLD);
+            SendString(outputCommand, workerRank, tag_archive);
 
         } else {
             // Set configuration to the local primary worker
-            m_primaryWorker.SetWorkerPreserveArchiveCommand(sendValue, m_PreserveOutputCmd.string());
+            m_primaryWorker.SetWorkerPreserveArchiveCommand(sendValue, outputCommand);
         }
     }
 
@@ -731,17 +853,17 @@ void Algorithm::ConfigureWorkerArchiveCommand(int workerRank, bool bMPI) {
     if (!m_bPreserveModelBest) {
         // Model will not be preserved
         sendValue = 0;
-        
+
         if (bMPI) {
             // Send configuration to MPI worker
             MPI_Send(&sendValue, 1, MPI_INT, workerRank, tag_archive, MPI_COMM_WORLD);
 
         } else {
             // Set configuration to the local primary worker
-            m_primaryWorker.SetWorkerPreserveBestCommand(sendValue, m_PreserveBestCmd.string());
+            m_primaryWorker.SetWorkerPreserveBestCommand(sendValue, bestCommand);
         }
-        
-    } else if (m_bPreserveModelBest && m_PreserveBestCmd.string().length() == 0) {
+
+    } else if (bestCommand.empty()) {
         // Model will be preserved with the the standard full archive method
         sendValue = 1;
 
@@ -751,10 +873,10 @@ void Algorithm::ConfigureWorkerArchiveCommand(int workerRank, bool bMPI) {
 
         } else {
             // Set configuration to the local primary worker
-            m_primaryWorker.SetWorkerPreserveBestCommand(sendValue, m_PreserveBestCmd.string());
+            m_primaryWorker.SetWorkerPreserveBestCommand(sendValue, bestCommand);
         }
-        
-    } else if (m_bPreserveModelBest && m_PreserveBestCmd.string().length() > 0) {
+
+    } else {
         // Model will be preserved with a custom archive command
         sendValue = 2;
 
@@ -762,12 +884,12 @@ void Algorithm::ConfigureWorkerArchiveCommand(int workerRank, bool bMPI) {
             // Send configuration to MPI worker
             MPI_Send(&sendValue, 1, MPI_INT, workerRank, tag_archive, MPI_COMM_WORLD);
 
-            // Send the worker file stem to the secondary worker
-            MPI_Send(&m_PreserveBestCmd.string()[0], m_PreserveBestCmd.string().length() + 1, MPI_CHAR, workerRank, tag_archive, MPI_COMM_WORLD);
+            // Send the custom command to the secondary worker
+            SendString(bestCommand, workerRank, tag_archive);
 
         } else {
             // Set configuration to the local primary worker
-            m_primaryWorker.SetWorkerPreserveBestCommand(sendValue, m_PreserveBestCmd.string());
+            m_primaryWorker.SetWorkerPreserveBestCommand(sendValue, bestCommand);
         }
     }
 }
@@ -779,44 +901,23 @@ Sends the extra filenames for the model from the primary to the secondary worker
 **************************************************************************************************************************************************************/
 void  Algorithm::ConfigureWorkerExtraFiles(int workerRank, bool bMPI) {
 
+    // Collect the file names from the cleanup list
+    std::vector<std::string> files;
+    for (FileList* pCur = m_pFileCleanupList; pCur != nullptr; pCur = pCur->GetNext()) {
+        files.emplace_back(pCur->GetName());
+    }
+
     if (bMPI) {
         // Send the number of extra files to the worker
-        // Create a holder for the number of files
-        int numberOfFiles = 0;
-
-        // Loop and count the files
-        FileList* pCur;
-        for (pCur = m_pFileCleanupList; pCur != NULL; pCur = pCur->GetNext()) {
-            numberOfFiles++;
-        }
-
-        // Send the number
+        int numberOfFiles = static_cast<int>(files.size());
         MPI_Send(&numberOfFiles, 1, MPI_INT, workerRank, tag_textLength, MPI_COMM_WORLD);
 
         // Send each file to the worker
-        for (pCur = m_pFileCleanupList; pCur != NULL; pCur = pCur->GetNext()) {
-            // Get the filename from the file list
-            std::string fileName = pCur->GetName();
-
-            // Send it to the secondary worker
-            MPI_Send(&fileName[0], fileName.length() + 1, MPI_CHAR, workerRank, tag_textFile, MPI_COMM_WORLD);
+        for (const std::string& fileName : files) {
+            SendString(fileName, workerRank, tag_textFile);
         }
 
     } else {
-        // Setup and set values in the local primary worker
-        // Define the list
-        std::vector<std::string> files;
-
-        // Loop and count the files
-        FileList* pCur;
-        for (pCur = m_pFileCleanupList; pCur != NULL; pCur = pCur->GetNext()) {
-            // Get the filename from the file list
-            std::string fileName = pCur->GetName();
-
-            // Append to the list
-            files.push_back(fileName);
-        }
-
         // Set into the primary worker
         m_primaryWorker.SetWorkerExtraFiles(files);
     }
@@ -831,29 +932,21 @@ Sends the file pairs from the primary to the secondary worker
 void Algorithm::ConfigureWorkerFilePairs(int workerRank, bool bMPI) {
 
     if (bMPI) {
-        // Send the number of extra files to the worker
-        // Create a holder for the number of files
-        int numberOfFiles = fileListPairs.size();
-
-        // Send the number
+        // Send the number of file pairs to the worker
+        int numberOfFiles = static_cast<int>(fileListPairs.size());
         MPI_Send(&numberOfFiles, 1, MPI_INT, workerRank, tag_fileLength, MPI_COMM_WORLD);
 
-        // Send each file to the worker
-        for (int entryPair = 0; entryPair < numberOfFiles; entryPair++) {
-            // Get the filename from the file list
-            std::string templateName = fileListPairs[entryPair][0];
-            std::string destinationName = fileListPairs[entryPair][1];
-
-            // Send it to the secondary worker
-            MPI_Send(&templateName[0], templateName.length() + 1, MPI_CHAR, workerRank, tag_filePairs, MPI_COMM_WORLD);
-            MPI_Send(&destinationName[0], destinationName.length() + 1, MPI_CHAR, workerRank, tag_filePairs, MPI_COMM_WORLD);
+        // Send each template and destination name to the worker
+        for (const std::vector<std::string>& filePair : fileListPairs) {
+            SendString(filePair[0], workerRank, tag_filePairs);
+            SendString(filePair[1], workerRank, tag_filePairs);
         }
 
     } else {
         // Setup and set values in the local primary worker
         m_primaryWorker.SetWorkerFilePairs(fileListPairs);
     }
-};
+}
 
 /**************************************************************************************************************************************************************
 MPI Communication - ConfigureWorkerObservations()
@@ -863,7 +956,6 @@ Sends the observations from from the primary to the secondary worker
 void Algorithm::ConfigureWorkerObservations(int workerRank, bool bMPI) {
 
     if (bMPI) {
-        // Send the number of extra files to the worker
         // Get the count variables
         int numberOfObservations = m_pObsGroup->GetNumObs();
         int numberOfGroups = m_pObsGroup->GetNumGroups();
@@ -877,34 +969,25 @@ void Algorithm::ConfigureWorkerObservations(int workerRank, bool bMPI) {
             // Get the observations from the list
             Observation* obs = m_pObsGroup->GetObsPtr(entryObservation);
 
-            // Get the values from the observation
-            std::string obsName = obs->GetName();
+            // Get the numeric values from the observation
             double obsValue = obs->GetMeasuredValueUntransformed();
             double obsWeight = obs->GetWeightFactor();
-            std::string obsFile = obs->GetFileName();
-            std::string obsKeyword = obs->GetKeyword();
             int obsLine = obs->GetLine();
             int obsColumn = obs->GetColumn();
             char obsToken = obs->GetToken();
-
-            bool obsAug = obs->IsAugmented();
-            int obsAugValue = 0;
-            if (obsAug) {
-                obsAugValue = 1;
-            }
-            std::string obsGroup = obs->GetGroup();
+            int obsAugValue = obs->IsAugmented() ? 1 : 0;
 
             // Send each observation component to the secondary worker
-            MPI_Send(&obsName[0], obsName.length() + 1, MPI_CHAR, workerRank, tag_obsName, MPI_COMM_WORLD);
+            SendString(obs->GetName(), workerRank, tag_obsName);
             MPI_Send(&obsValue, 1, MPI_DOUBLE, workerRank, tag_obsValue, MPI_COMM_WORLD);
             MPI_Send(&obsWeight, 1, MPI_DOUBLE, workerRank, tag_obsWeight, MPI_COMM_WORLD);
-            MPI_Send(&obsFile[0], obsFile.length() + 1, MPI_CHAR, workerRank, tag_obsFile, MPI_COMM_WORLD);
-            MPI_Send(&obsKeyword[0], obsKeyword.length() + 1, MPI_CHAR, workerRank, tag_obsKeyword, MPI_COMM_WORLD);
+            SendString(obs->GetFileName(), workerRank, tag_obsFile);
+            SendString(obs->GetKeyword(), workerRank, tag_obsKeyword);
             MPI_Send(&obsLine, 1, MPI_INT, workerRank, tag_obsLine, MPI_COMM_WORLD);
             MPI_Send(&obsColumn, 1, MPI_INT, workerRank, tag_obsColumn, MPI_COMM_WORLD);
             MPI_Send(&obsToken, 1, MPI_CHAR, workerRank, tag_obsToken, MPI_COMM_WORLD);
             MPI_Send(&obsAugValue, 1, MPI_INT, workerRank, tag_obsAugmented, MPI_COMM_WORLD);
-            MPI_Send(&obsGroup[0], obsGroup.length() + 1, MPI_CHAR, workerRank, tag_obsGroup, MPI_COMM_WORLD);
+            SendString(obs->GetGroup(), workerRank, tag_obsGroup);
 
         }
 
@@ -912,7 +995,7 @@ void Algorithm::ConfigureWorkerObservations(int workerRank, bool bMPI) {
         // Set the observation group into the workder
         m_primaryWorker.SetWorkerObservations(m_pObsGroup);
     }
-    
+
 }
 
 /**************************************************************************************************************************************************************
@@ -932,19 +1015,16 @@ void Algorithm::ConfigureWorkerParameterGroups(int workerRank, bool bMPI) {
         MPI_Send(&numberOfRealParameters, 1, MPI_INT, workerRank, tag_paramTotalReal, MPI_COMM_WORLD);
 
         for (int entryParameter = 0; entryParameter < numberOfRealParameters; entryParameter++) {
-            // Get the parameter from the group, casing to the correct type
-            RealParam* param = (RealParam*)m_pParamGroup->GetParamPtr(entryParameter);
+            // Get the parameter from the group, casting to the correct type
+            RealParam* param = static_cast<RealParam*>(m_pParamGroup->GetParamPtr(entryParameter));
 
             // Get the information from the parameter
-            std::string name = param->GetName();
-            double sampleValue = param->GetEstimatedValueTransformed();
-            sampleValue = param->ConvertOutVal(sampleValue);
-            std::string fixFmt = param->GetFixFmt();
+            double sampleValue = param->ConvertOutVal(param->GetEstimatedValueTransformed());
 
             // Send the values to the worker
-            MPI_Send(&name[0], name.length() + 1, MPI_CHAR, workerRank, tag_paramRealName, MPI_COMM_WORLD);
+            SendString(param->GetName(), workerRank, tag_paramRealName);
             MPI_Send(&sampleValue, 1, MPI_DOUBLE, workerRank, tag_paramRealInit, MPI_COMM_WORLD);
-            MPI_Send(&fixFmt[0], fixFmt.length() + 1, MPI_CHAR, workerRank, tag_paramRealFmt, MPI_COMM_WORLD);
+            SendString(param->GetFixFmt(), workerRank, tag_paramRealFmt);
         }
 
         // Integer parameters
@@ -953,19 +1033,18 @@ void Algorithm::ConfigureWorkerParameterGroups(int workerRank, bool bMPI) {
         MPI_Send(&numberOfIntegerParameters, 1, MPI_INT, workerRank, tag_paramTotalInt, MPI_COMM_WORLD);
 
         for (int entryParameter = numberOfRealParameters; entryParameter < numberOfRealParameters + numberOfIntegerParameters; entryParameter++) {
-            // Get the parameter from the group, casing to the correct type
-            IntParam* param = (IntParam*)m_pParamGroup->GetParamPtr(entryParameter);
+            // Get the parameter from the group, casting to the correct type
+            IntParam* param = static_cast<IntParam*>(m_pParamGroup->GetParamPtr(entryParameter));
 
             // Get the information from the parameter
-            std::string name = param->GetName();
-            int sampleValue = param->GetEstimatedValueTransformed();
+            int sampleValue = static_cast<int>(param->GetEstimatedValueTransformed());
 
             // Send the values to the worker
-            MPI_Send(&name[0], name.length() + 1, MPI_CHAR, workerRank, tag_paramInitName, MPI_COMM_WORLD);
+            SendString(param->GetName(), workerRank, tag_paramInitName);
             MPI_Send(&sampleValue, 1, MPI_INT, workerRank, tag_paramIntInit, MPI_COMM_WORLD);
         }
 
-        // Tied parameters 
+        // Tied parameters
         // These will appear as more real parameters on the secondary worker
         int numberOfTiedParameters = m_pParamGroup->GetNumTiedParams();
         MPI_Send(&numberOfTiedParameters, 1, MPI_INT, workerRank, tag_paramTotalReal, MPI_COMM_WORLD);
@@ -975,14 +1054,12 @@ void Algorithm::ConfigureWorkerParameterGroups(int workerRank, bool bMPI) {
             TiedParamABC* param = m_pParamGroup->GetTiedParamPtr(entryParameter);
 
             // Get the information from the parameter
-            std::string name = param->GetName();
             double sampleValue = param->GetEstimatedValueTransformed();
-            std::string fixFmt = param->GetFixFmt();
 
             // Send the values to the worker
-            MPI_Send(&name[0], name.length() + 1, MPI_CHAR, workerRank, tag_paramRealName, MPI_COMM_WORLD);
+            SendString(param->GetName(), workerRank, tag_paramRealName);
             MPI_Send(&sampleValue, 1, MPI_DOUBLE, workerRank, tag_paramRealInit, MPI_COMM_WORLD);
-            MPI_Send(&fixFmt[0], fixFmt.length() + 1, MPI_CHAR, workerRank, tag_paramRealFmt, MPI_COMM_WORLD);
+            SendString(param->GetFixFmt(), workerRank, tag_paramRealFmt);
         }
 
         // Geom parameters
@@ -995,20 +1072,18 @@ void Algorithm::ConfigureWorkerParameterGroups(int workerRank, bool bMPI) {
             GeomParamABC* param = m_pParamGroup->GetGeomParamPtr(entryParameter);
 
             // Get the information from the parameter
-            std::string name = param->GetName();
             double sampleValue = param->GetEstimatedValueTransformed();
-            std::string fixFmt = param->GetFixFmt();
 
             // Send the values to the worker
-            MPI_Send(&name[0], name.length() + 1, MPI_CHAR, workerRank, tag_paramRealName, MPI_COMM_WORLD);
+            SendString(param->GetName(), workerRank, tag_paramRealName);
             MPI_Send(&sampleValue, 1, MPI_DOUBLE, workerRank, tag_paramRealInit, MPI_COMM_WORLD);
-            MPI_Send(&fixFmt[0], fixFmt.length() + 1, MPI_CHAR, workerRank, tag_paramRealFmt, MPI_COMM_WORLD);
+            SendString(param->GetFixFmt(), workerRank, tag_paramRealFmt);
         }*/
     } else {
         // Set values into the local primary worker
         m_primaryWorker.SetWorkerParameters(m_pParamGroup);
     }
-    
+
 }
 
 /**************************************************************************************************************************************************************
@@ -1021,7 +1096,7 @@ void Algorithm::ConfigureSolveCounts(int workerRank, bool bMPI, int solves) {
     if (bMPI) {
         // Send the number of previous solves
         MPI_Send(&solves, 1, MPI_INT, workerRank, tag_counts, MPI_COMM_WORLD);
-    
+
     } else {
         // Set values into the local primary worker
         m_primaryWorker.SetSolveCounter(solves);
@@ -1054,7 +1129,7 @@ Preserving the best model is not available for multi-objective solutions and is 
 void Algorithm::SetMultiObjective(int numberOfObjectives) {
 
     m_ObjectiveType = multi;
-    m_NumObjectives = (numberOfObjectives < 1) ? 1 : numberOfObjectives;
+    m_NumObjectives = (std::max)(numberOfObjectives, 1);   // parentheses guard against the Windows max() macro
 
     if (m_bPreserveModelBest) {
         m_bPreserveModelBest = false;
@@ -1068,7 +1143,7 @@ MPI Communication - ConfigureWorkers()
 
 Sends all necessary information from the primary to the secondary workers
 **************************************************************************************************************************************************************/
-void Algorithm::ConfigureWorkers(std::vector<int> solveCounts) {
+void Algorithm::ConfigureWorkers(const std::vector<int>& solveCounts) {
 
     // Get the number of workers in the MPI space
     int numberOfMpiProcesses;
@@ -1076,7 +1151,7 @@ void Algorithm::ConfigureWorkers(std::vector<int> solveCounts) {
 
     // Loop on the workers and send the information
     for (int entryWorker = 1; entryWorker < numberOfMpiProcesses; entryWorker++) {
-        
+
         // Configure the worker directory
         ConfigureWorkerDirectory(entryWorker);
 
@@ -1141,7 +1216,7 @@ void Algorithm::ConfigureWorkers(std::vector<int> solveCounts) {
         // Configure the worker directory
         m_primaryWorker.SetupWorker();
     }
-    
+
 }
 
 /**************************************************************************************************************************************************************
@@ -1149,13 +1224,11 @@ MPI Communication - SendWorkerParameters()
 
 Sends parameters from the primary to the secondary workers
 **************************************************************************************************************************************************************/
-void Algorithm::SendWorkerParameters(int workerRank, int alternativeIndex, std::vector<double> parametersRegular) {
+void Algorithm::SendWorkerParameters(int workerRank, int alternativeIndex, const std::vector<double>& parametersRegular) {
 
-    // Create a vector to hold the parameters
+    // Create a vector to hold the parameters, with the index as the first entry
     std::vector<double> parametersTemp;
-
-    // Put the index in as the first entry
-    parametersTemp.push_back((double)alternativeIndex);
+    parametersTemp.push_back(static_cast<double>(alternativeIndex));
 
     // Convert the parameters from transformation to normal space
     for (int entryParameter = 0; entryParameter < m_pParamGroup->m_NumParams; entryParameter++) {
@@ -1183,13 +1256,9 @@ void Algorithm::SendWorkerParameters(int workerRank, int alternativeIndex, std::
         // Get the updated value
         parametersTemp.push_back(param->GetEstimatedValueTransformed());
     }
- 
-    // Get the total number of parameters
-    int numberOfParamters = m_pParamGroup->m_NumParams + m_pParamGroup->m_NumTied;      
 
-    // Send the array to the secondary worker
-    //MPI_Send(&parametersTemp[0], numberOfParamters + 1, MPI_DOUBLE, workerRank, tag_data, MPI_COMM_WORLD);
-    MPI_Ssend(parametersTemp.data(), numberOfParamters + 1, MPI_DOUBLE, workerRank, tag_data, MPI_COMM_WORLD);
+    // Send the index and parameters to the secondary worker
+    MPI_Ssend(parametersTemp.data(), static_cast<int>(parametersTemp.size()), MPI_DOUBLE, workerRank, tag_data, MPI_COMM_WORLD);
 
 }
 
@@ -1200,14 +1269,8 @@ Sends parameters from the primary to the secondary workers
 **************************************************************************************************************************************************************/
 void Algorithm::SendWorkerContinue(int workerRank, bool workerContinue) {
 
-    int transferValue = 1;
-    if (workerContinue) {
-        MPI_Ssend(&transferValue, 1, MPI_INT, workerRank, tag_continue, MPI_COMM_WORLD);
-
-    } else {
-        transferValue = 0;
-        MPI_Ssend(&transferValue, 1, MPI_INT, workerRank, tag_continue, MPI_COMM_WORLD);
-    }
+    int transferValue = workerContinue ? 1 : 0;
+    MPI_Ssend(&transferValue, 1, MPI_INT, workerRank, tag_continue, MPI_COMM_WORLD);
 
 }
 
@@ -1218,14 +1281,8 @@ Sends parameters from the primary to the secondary workers
 **************************************************************************************************************************************************************/
 void Algorithm::SendWorkerPreserveBest(int workerRank, bool preserveModel) {
 
-    int transferValue = 1;
-    if (preserveModel) {
-        MPI_Ssend(&transferValue, 1, MPI_INT, workerRank, tag_preserveBest, MPI_COMM_WORLD);
-
-    } else {
-        transferValue = 0;
-        MPI_Ssend(&transferValue, 1, MPI_INT, workerRank, tag_preserveBest, MPI_COMM_WORLD);
-    }
+    int transferValue = preserveModel ? 1 : 0;
+    MPI_Ssend(&transferValue, 1, MPI_INT, workerRank, tag_preserveBest, MPI_COMM_WORLD);
 }
 
 
@@ -1276,28 +1333,24 @@ MPI Communication - ManageSingleObjectiveIterations()
 
 Manages the solution of a set of parameter alternatives when using a single objective function
 **************************************************************************************************************************************************************/
-void Algorithm::ManageSingleObjectiveIterations(std::vector<std::vector<double>> parameters, int startingIndex, int numberOfParameters, 
+void Algorithm::ManageSingleObjectiveIterations(const std::vector<std::vector<double>>& parameters, int startingIndex, [[maybe_unused]] int numberOfParameters,
                                                 std::vector<double>& returnArray) {
-
-    // Get the number of workers in the MPI space
-    int numberOfMpiProcesses;
-    MPI_Comm_size(MPI_COMM_WORLD, &numberOfMpiProcesses);
 
     // Create a copy of the current best objective function
     double bestObjectiveIteration = m_BestObjective;
 
     // If caching is enabled, check the solutions against the list of values to be created
     std::vector<int> indicesToSolve;
-    for (int entryAlternative = startingIndex; entryAlternative < parameters.size(); entryAlternative++) {
-        
-        if (parameters[entryAlternative].size() == 0) {
+    for (int entryAlternative = startingIndex; entryAlternative < std::ssize(parameters); entryAlternative++) {
+
+        if (parameters[entryAlternative].empty()) {
             // The parameter set has been flagged as invalid for this analysis and shouldn't be computed. This is typically done for vector alignment purposes
             // Set the resulting objective to infinity
-            returnArray[entryAlternative] = INFINITY;
+            returnArray[entryAlternative] = kInfinity;
 
         } else if (m_bCaching) {
             // Caching is enabled. Check that the member is not in the cache
-            std::vector<std::vector<double>> ::iterator itr = std::find(m_CacheMembers.begin(), m_CacheMembers.end(), parameters[entryAlternative]);
+            const auto itr = std::ranges::find(m_CacheMembers, parameters[entryAlternative]);
 
             if (itr == m_CacheMembers.end()) {
                 // Alternative is not present in the cache. Add it to be solved.
@@ -1324,12 +1377,12 @@ void Algorithm::ManageSingleObjectiveIterations(std::vector<std::vector<double>>
     int requestFlag = 1;
     int sendFlag = 1;
 
-    // Set the counter variables         
+    // Set the counter variables
     int sendCounter = 0;
     int receiveCounter = 0;
 
     // Loop and send work to the secondary workers as they become available
-    while (sendCounter < indicesToSolve.size()){  
+    while (sendCounter < std::ssize(indicesToSolve)){
         // Get the rank number of a secondary worker waiting for work
         int workerRank, workerValue;
 
@@ -1337,20 +1390,21 @@ void Algorithm::ManageSingleObjectiveIterations(std::vector<std::vector<double>>
         while (requestFlag) {
             // Attempt to receive from the workers
             MPI_Improbe(MPI_ANY_SOURCE, tag_data, MPI_COMM_WORLD, &requestFlag, &mpiMessage, &mpiStatus);
-            
+
             // Handle any available receives
             if (requestFlag) {
                 try {
                     // Get the alternative index and objective function from the secondary worker
-                    double data[2];
-                    MPI_Mrecv(&data, 2, MPI_DOUBLE, &mpiMessage, &mpiStatus);
+                    std::array<double, 2> data;
+                    MPI_Mrecv(data.data(), static_cast<int>(data.size()), MPI_DOUBLE, &mpiMessage, &mpiStatus);
+                    const int alternativeIndex = static_cast<int>(data[0]);
 
                     // Set the objective value into the objective array
-                    returnArray[(int)data[0]] = data[1];
+                    returnArray[alternativeIndex] = data[1];
 
                     // Store the alternative into the cache, if enabled
                     if (m_bCaching) {
-                        m_CacheMembers.push_back(parameters[(int)data[0]]);
+                        m_CacheMembers.push_back(parameters[alternativeIndex]);
                         m_CacheObjectives.push_back(data[1]);
                     }
 
@@ -1396,14 +1450,14 @@ void Algorithm::ManageSingleObjectiveIterations(std::vector<std::vector<double>>
                 sendCounter++;
 
                 // Stop sending if all values have been completed
-                if (sendCounter == indicesToSolve.size()) {
+                if (sendCounter == std::ssize(indicesToSolve)) {
                     break;
                 }
             }
         }
 
         // Solve on the primary worker if enabled
-        if (m_bSolveOnPrimary && sendCounter < indicesToSolve.size()) {
+        if (m_bSolveOnPrimary && sendCounter < std::ssize(indicesToSolve)) {
             // Include the tied parameters
             std::vector<double> parametersWithTied = AddTiedParametersToAlternative(parameters[indicesToSolve[sendCounter]]);
 
@@ -1430,12 +1484,12 @@ void Algorithm::ManageSingleObjectiveIterations(std::vector<std::vector<double>>
                     // Preserve the best model
                     m_primaryWorker.PreserveBestModel(true);
                 }
-              
+
                 if (m_bPreserveModelOutput){
                     // Preserve the model
                     m_primaryWorker.PreserveArchiveModel();
                 }
-                
+
             }
             catch (...){
                 // Solution failed. Fail by keeping the infinite value in the array
@@ -1444,10 +1498,10 @@ void Algorithm::ManageSingleObjectiveIterations(std::vector<std::vector<double>>
             // Increment all the counters
             sendCounter++;
             receiveCounter++;
-			m_NumSolves++;
+            m_NumSolves++;
 
         }
-        
+
         // Reset the flags for the next loop
         requestFlag = 1;
         sendFlag = 1;
@@ -1455,20 +1509,21 @@ void Algorithm::ManageSingleObjectiveIterations(std::vector<std::vector<double>>
     }
 
     // All alternatives have been sent. Receive all of the solutions
-    while (receiveCounter < indicesToSolve.size()) {
+    while (receiveCounter < std::ssize(indicesToSolve)) {
         // Determine if we can receive any values
         MPI_Improbe(MPI_ANY_SOURCE, tag_data, MPI_COMM_WORLD, &requestFlag, &mpiMessage, &mpiStatus);
         if (requestFlag) {
             // Get the alternative index and objective function from the secondary worker
-            double data[2];
-            MPI_Mrecv(&data, 2, MPI_DOUBLE, &mpiMessage, &mpiStatus);
+            std::array<double, 2> data;
+            MPI_Mrecv(data.data(), static_cast<int>(data.size()), MPI_DOUBLE, &mpiMessage, &mpiStatus);
+            const int alternativeIndex = static_cast<int>(data[0]);
 
             // Set the objective value into the objective array
-            returnArray[(int)data[0]] = data[1];
+            returnArray[alternativeIndex] = data[1];
 
             // Store the alternative into the cache, if enabled
             if (m_bCaching) {
-                m_CacheMembers.push_back(parameters[(int)data[0]]);
+                m_CacheMembers.push_back(parameters[alternativeIndex]);
                 m_CacheObjectives.push_back(data[1]);
             }
 
@@ -1481,7 +1536,7 @@ void Algorithm::ManageSingleObjectiveIterations(std::vector<std::vector<double>>
             // Increment the solve counter
             m_NumSolves++;
         }
-    }    
+    }
 }
 
 /**************************************************************************************************************************************************************
@@ -1489,15 +1544,16 @@ StoreMultiObjectiveResult()
 
 Stores the objectives of a solved alternative and adds the alternative to the cache, if enabled
 **************************************************************************************************************************************************************/
-void Algorithm::StoreMultiObjectiveResult(std::vector<std::vector<double>>& parameters, std::vector<std::vector<double>>& objectives,
+void Algorithm::StoreMultiObjectiveResult(const std::vector<std::vector<double>>& parameters, std::vector<std::vector<double>>& objectives,
                                           int alternativeIndex, std::vector<double> result) {
 
-    objectives[alternativeIndex] = result;
-
+    // Keep a copy for the cache before moving the result into place
     if (m_bCaching) {
         m_CacheMembers.push_back(parameters[alternativeIndex]);
         m_CacheMultiObjectives.push_back(result);
     }
+
+    objectives[alternativeIndex] = std::move(result);
 }
 
 /**************************************************************************************************************************************************************
@@ -1506,12 +1562,12 @@ MPI Communication - ManageMultiObjectiveIterations()
 Manages the solution of a set of parameter alternatives when using multiple objective functions. Each entry of the objectives vector receives the vector
 of objectives (one per observation group) of the corresponding alternative. SetMultiObjective() must be called before the workers are configured.
 **************************************************************************************************************************************************************/
-void Algorithm::ManageMultiObjectiveIterations(std::vector<std::vector<double>> parameters, int startingIndex,
+void Algorithm::ManageMultiObjectiveIterations(const std::vector<std::vector<double>>& parameters, int startingIndex,
                                                std::vector<std::vector<double>>& objectives) {
 
     // Size of the message returned by a worker: the alternative index followed by the objectives
     int messageSize = m_NumObjectives + 1;
-    std::vector<double> failed(m_NumObjectives, INFINITY);
+    const std::vector<double> failed(m_NumObjectives, kInfinity);
 
     // Make sure the result vector is large enough
     if (objectives.size() < parameters.size()) {
@@ -1520,15 +1576,15 @@ void Algorithm::ManageMultiObjectiveIterations(std::vector<std::vector<double>> 
 
     // If caching is enabled, check the solutions against the list of values to be created
     std::vector<int> indicesToSolve;
-    for (int entryAlternative = startingIndex; entryAlternative < parameters.size(); entryAlternative++) {
+    for (int entryAlternative = startingIndex; entryAlternative < std::ssize(parameters); entryAlternative++) {
 
-        if (parameters[entryAlternative].size() == 0) {
+        if (parameters[entryAlternative].empty()) {
             // The parameter set has been flagged as invalid for this analysis and shouldn't be computed
             objectives[entryAlternative] = failed;
 
         } else if (m_bCaching) {
             // Caching is enabled. Check that the member is not in the cache
-            std::vector<std::vector<double>> ::iterator itr = std::find(m_CacheMembers.begin(), m_CacheMembers.end(), parameters[entryAlternative]);
+            const auto itr = std::ranges::find(m_CacheMembers, parameters[entryAlternative]);
 
             if (itr == m_CacheMembers.end()) {
                 indicesToSolve.push_back(entryAlternative);
@@ -1555,7 +1611,7 @@ void Algorithm::ManageMultiObjectiveIterations(std::vector<std::vector<double>> 
     std::vector<double> data(messageSize);
 
     // Loop and send work to the secondary workers as they become available
-    while (sendCounter < indicesToSolve.size()) {
+    while (sendCounter < std::ssize(indicesToSolve)) {
         int workerRank, workerValue;
 
         // Receive until no more receives are available
@@ -1566,7 +1622,7 @@ void Algorithm::ManageMultiObjectiveIterations(std::vector<std::vector<double>> 
                 try {
                     // Get the alternative index and objectives from the secondary worker
                     MPI_Mrecv(data.data(), messageSize, MPI_DOUBLE, &mpiMessage, &mpiStatus);
-                    StoreMultiObjectiveResult(parameters, objectives, (int)data[0], std::vector<double>(data.begin() + 1, data.end()));
+                    StoreMultiObjectiveResult(parameters, objectives, static_cast<int>(data[0]), std::vector<double>(data.begin() + 1, data.end()));
 
                 } catch (...) {
                     // Read from the secondary worker failed. Fail by keeping the infinite values in the array
@@ -1592,14 +1648,14 @@ void Algorithm::ManageMultiObjectiveIterations(std::vector<std::vector<double>> 
                 SendWorkerParameters(workerRank, indicesToSolve[sendCounter], parametersWithTied);
 
                 sendCounter++;
-                if (sendCounter == indicesToSolve.size()) {
+                if (sendCounter == std::ssize(indicesToSolve)) {
                     break;
                 }
             }
         }
 
         // Solve on the primary worker if enabled
-        if (m_bSolveOnPrimary && sendCounter < indicesToSolve.size()) {
+        if (m_bSolveOnPrimary && sendCounter < std::ssize(indicesToSolve)) {
             std::vector<double> parametersWithTied = AddTiedParametersToAlternative(parameters[indicesToSolve[sendCounter]]);
             m_primaryWorker.SetStandardParameters(parametersWithTied);
 
@@ -1625,11 +1681,11 @@ void Algorithm::ManageMultiObjectiveIterations(std::vector<std::vector<double>> 
     }
 
     // All alternatives have been sent. Receive all of the solutions
-    while (receiveCounter < indicesToSolve.size()) {
+    while (receiveCounter < std::ssize(indicesToSolve)) {
         MPI_Improbe(MPI_ANY_SOURCE, tag_data, MPI_COMM_WORLD, &requestFlag, &mpiMessage, &mpiStatus);
         if (requestFlag) {
             MPI_Mrecv(data.data(), messageSize, MPI_DOUBLE, &mpiMessage, &mpiStatus);
-            StoreMultiObjectiveResult(parameters, objectives, (int)data[0], std::vector<double>(data.begin() + 1, data.end()));
+            StoreMultiObjectiveResult(parameters, objectives, static_cast<int>(data[0]), std::vector<double>(data.begin() + 1, data.end()));
 
             receiveCounter++;
             m_NumSolves++;
@@ -1637,28 +1693,23 @@ void Algorithm::ManageMultiObjectiveIterations(std::vector<std::vector<double>> 
     }
 }
 
-std::vector<double> Algorithm::AddTiedParametersToAlternative(std::vector<double> parameters) {
+/**************************************************************************************************************************************************************
+AddTiedParametersToAlternative()
 
-    // Need to introduce tied parameters here
-// Set the alternative values into the parameter object
+Sets the alternative into the parameter group and returns it with the resulting tied parameter values appended.
+**************************************************************************************************************************************************************/
+std::vector<double> Algorithm::AddTiedParametersToAlternative(const std::vector<double>& parameters) {
+
+    // Set the alternative values into the parameter object
     for (int entryParameter = 0; entryParameter < m_pParamGroup->GetNumParams(); entryParameter++) {
-        // Get the parameter
-        ParameterABC* temp = m_pParamGroup->GetParamPtr(entryParameter);
-
-        // Set the value into the parameter
-        temp->SetEstimatedValueTransformed(parameters[entryParameter]);
+        m_pParamGroup->GetParamPtr(entryParameter)->SetEstimatedValueTransformed(parameters[entryParameter]);
     }
 
-    // Get the tied parameter values
+    // Append the tied parameter values
     std::vector<double> parametersWithTied = parameters;
     for (int entryParameterTied = 0; entryParameterTied < m_pParamGroup->GetNumTiedParams(); entryParameterTied++) {
-        // Get the pointer to the tied parameter
-        TiedParamABC* temp = m_pParamGroup->GetTiedParamPtr(entryParameterTied);
-
-        // Get the value and pust back to the 
-        parametersWithTied.push_back(temp->GetEstimatedValueTransformed());
+        parametersWithTied.push_back(m_pParamGroup->GetTiedParamPtr(entryParameterTied)->GetEstimatedValueTransformed());
     }
-
 
     return parametersWithTied;
 }
@@ -1670,34 +1721,34 @@ GetBestSingleObjective()
 
 Retrieves the chromosome value and index that has the best fitness value.
 **************************************************************************************************************************************************************/
-void Algorithm::GetBestSingleObjective(std::vector<double> objectives, double& bestObjective, int& bestIndex) {
+void Algorithm::GetBestSingleObjective(const std::vector<double>& objectives, double& bestObjective, int& bestIndex) {
 
-    bestIndex = std::min_element(objectives.begin(), objectives.end()) - objectives.begin();
-    bestObjective = *std::min_element(objectives.begin(), objectives.end());
+    // The first entry with the lowest objective is the best
+    const auto best = std::ranges::min_element(objectives);
+    bestIndex = static_cast<int>(std::distance(objectives.begin(), best));
+    bestObjective = *best;
 
 }
 
 
-void Algorithm::FindPreviousBest(std::vector<std::vector<std::vector<double>>> previousSolves) {
+/**************************************************************************************************************************************************************
+FindPreviousBest()
+
+Sets the best objective and alternative from the solves of a previous run. Each solve holds the solve number, the objective and then the parameters.
+**************************************************************************************************************************************************************/
+void Algorithm::FindPreviousBest(const std::vector<std::vector<std::vector<double>>>& previousSolves) {
 
     // Define placeholders for evaluation
-    double bestObjectiveRestart = INFINITY;
+    double bestObjectiveRestart = kInfinity;
     std::vector<double> bestParametersRestart;
 
-    // Loop and solve
-    for (int entryWorker = 0; entryWorker < previousSolves.size(); entryWorker++) {
-        for (int entrySolve = 0; entrySolve < previousSolves[entryWorker].size(); entrySolve++) {
-            // Format from the files are solve number, objective, parameters
-            if (previousSolves[entryWorker][entrySolve][1] < bestObjectiveRestart) {
-                // Update the objective
-                bestObjectiveRestart = previousSolves[entryWorker][entrySolve][1];
-
-                // Update the parameters 
-                bestParametersRestart.clear();
-
-                for (int entryParameter = 2; entryParameter < previousSolves[entryWorker][entrySolve].size(); entryParameter++) {
-                    bestParametersRestart.push_back(previousSolves[entryWorker][entrySolve][entryParameter]);
-                }
+    // Search every solve of every worker
+    for (const auto& workerSolves : previousSolves) {
+        for (const std::vector<double>& solve : workerSolves) {
+            if (solve[1] < bestObjectiveRestart) {
+                // Update the objective and parameters
+                bestObjectiveRestart = solve[1];
+                bestParametersRestart.assign(solve.begin() + 2, solve.end());
             }
         }
     }
@@ -1707,21 +1758,29 @@ void Algorithm::FindPreviousBest(std::vector<std::vector<std::vector<double>>> p
     m_BestAlternative = bestParametersRestart;
 }
 
-void Algorithm::AdjustPrimaryCounts(std::vector<std::vector<std::vector<double>>> previousSolves) {
+/**************************************************************************************************************************************************************
+AdjustPrimaryCounts()
 
-    // Define the solve counter
+Sets the number of solves to the total number of solves of a previous run.
+**************************************************************************************************************************************************************/
+void Algorithm::AdjustPrimaryCounts(const std::vector<std::vector<std::vector<double>>>& previousSolves) {
+
+    // Count the solves of every worker
     int solveCounter = 0;
-
-    // Loop and count the nubmer of solves
-    for (int entryWorker = 0; entryWorker < previousSolves.size(); entryWorker++) {
-        solveCounter += previousSolves[entryWorker].size();
+    for (const auto& workerSolves : previousSolves) {
+        solveCounter += static_cast<int>(workerSolves.size());
     }
 
     // Set into the parent algorith class
     m_NumSolves = solveCounter;
 }
 
-std::vector<int> Algorithm::AdjustSecondaryCounts(std::vector<std::vector<std::vector<double>>> previousSolves) {
+/**************************************************************************************************************************************************************
+AdjustSecondaryCounts()
+
+Returns the number of previous solves for each worker rank.
+**************************************************************************************************************************************************************/
+std::vector<int> Algorithm::AdjustSecondaryCounts(const std::vector<std::vector<std::vector<double>>>& previousSolves) {
 
     // Define the solve counter
     std::vector<int> solveCounter;
@@ -1735,8 +1794,8 @@ std::vector<int> Algorithm::AdjustSecondaryCounts(std::vector<std::vector<std::v
     }
 
     // Loop and count the nubmer of solves
-    for (int entryWorker = startingIndex; entryWorker < previousSolves.size(); entryWorker++) {
-        solveCounter.push_back(previousSolves[entryWorker].size());
+    for (int entryWorker = startingIndex; entryWorker < std::ssize(previousSolves); entryWorker++) {
+        solveCounter.push_back(static_cast<int>(previousSolves[entryWorker].size()));
     }
 
     // Return to the calling function
@@ -1744,33 +1803,28 @@ std::vector<int> Algorithm::AdjustSecondaryCounts(std::vector<std::vector<std::v
 
 }
 
-void Algorithm::UpdateCache(std::vector<std::vector<std::vector<double>>> previousSolves) {
+/**************************************************************************************************************************************************************
+UpdateCache()
+
+Fills the solve cache with the solves of a previous run.
+**************************************************************************************************************************************************************/
+void Algorithm::UpdateCache(const std::vector<std::vector<std::vector<double>>>& previousSolves) {
 
     // Define the data holders
     std::vector<double> objectivesRestart;
     std::vector<std::vector<double>> parametersRestart;
 
-    // Loop and solve
-    for (int entryWorker = 0; entryWorker < previousSolves.size(); entryWorker++) {
-        for (int entrySolve = 0; entrySolve < previousSolves[entryWorker].size(); entrySolve++) {
-            // Format from the files are solve number, objective, parameters
-            objectivesRestart.push_back(previousSolves[entryWorker][entrySolve][1]);
-
-            // Update the parameters 
-            std::vector<double> temp;
-
-            for (int entryParameter = 2; entryParameter < previousSolves[entryWorker][entrySolve].size(); entryParameter++) {
-                temp.push_back(previousSolves[entryWorker][entrySolve][entryParameter]);
-            }
-
-            parametersRestart.push_back(temp);
-            
+    // Each solve holds the solve number, the objective and then the parameters
+    for (const auto& workerSolves : previousSolves) {
+        for (const std::vector<double>& solve : workerSolves) {
+            objectivesRestart.push_back(solve[1]);
+            parametersRestart.emplace_back(solve.begin() + 2, solve.end());
         }
     }
 
     // Set values into the cache data
-    m_CacheObjectives = objectivesRestart;
-    m_CacheMembers = parametersRestart;
+    m_CacheObjectives = std::move(objectivesRestart);
+    m_CacheMembers = std::move(parametersRestart);
 
 }
 
