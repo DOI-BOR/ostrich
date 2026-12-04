@@ -1495,8 +1495,14 @@ PSO_LEVMAR_Program()
 Calibrate the model using the PSO-Levenberg-Marquardt hybrid. The PSO algorithm is used to locate the region of the best solution, which is then used as the
 starting point of the Levenberg-Marquardt algorithm.
 
-When warm starting, the PSO phase resumes from its most recent checkpoint. If the PSO phase had already finished, it is skipped and the Levenberg-Marquardt
-phase starts from the best PSO solution. The Levenberg-Marquardt phase does not support warm start and always starts from the beginning.
+When warm starting, the PSO phase resumes from its most recent checkpoint. If the PSO phase had already finished, it is skipped, and the Levenberg-Marquardt
+phase resumes from its own checkpoints, or starts from the best PSO solution if it had not started. A Levenberg-Marquardt phase that follows a PSO phase run
+(or resumed) in this analysis always starts from the beginning.
+
+Checkpoints of the Levenberg-Marquardt phase are checked before the PSO phase runs, so that a problem with them is reported before the PSO phase is solved:
+- Without warm start, checkpoints of either phase from a previous analysis stop the analysis with an error.
+- With warm start, Levenberg-Marquardt checkpoints stop the analysis with an error if the PSO phase is not finished, since the PSO phase would be continued
+  and the Levenberg-Marquardt phase would then start again from its new best solution.
 **************************************************************************************************************************************************************/
 void PSO_LEVMAR_Program([[maybe_unused]] int argC, [[maybe_unused]] StringType argV[]) {
 
@@ -1509,14 +1515,43 @@ void PSO_LEVMAR_Program([[maybe_unused]] int argC, [[maybe_unused]] StringType a
        // This is the primary worker. Setup the particle swarm algorithm.
        ParticleSwarm *PSO = new ParticleSwarm();
 
+       // A new analysis must not find checkpoints of the Levenberg-Marquardt phase from a previous analysis. Checking here, rather than when that phase
+       // starts, reports the problem before the PSO phase is solved. ExitProgram() aborts every MPI process, so the secondary workers do not wait.
+       const bool lmCheckpointsExist = LevenbergAlgorithm::CheckpointsExist();
+       if (!PSO->m_bWarmStart && lmCheckpointsExist) {
+           const std::string message = std::format("Checkpoint files from a previous Levenberg-Marquardt analysis ({}) were found in {}. To resume that "
+                                                   "analysis, set OstrichWarmStart to yes. To start a new analysis, move or delete these files first.",
+                                                   LevenbergAlgorithm::CheckpointFilePattern(), std::filesystem::current_path().string());
+           std::cout << message << std::endl;
+           LogError(ERR_FILE_IO, message.c_str());
+           ExitProgram(1);
+       }
+
        // When warm starting after the particle swarm phase finished, skip that phase and start the Levenberg-Marquardt phase from its best solution.
        // Every rank must know, since the secondary workers otherwise wait to serve the particle swarm phase.
        const bool psoComplete = PSO->RestoreCompletedAnalysis();
+
+       // Levenberg-Marquardt checkpoints can only be resumed after a finished PSO phase. Otherwise the PSO phase continues, and the Levenberg-Marquardt
+       // phase would then start again, which the checkpoints would prevent. This is checked before the decision is shared, as above.
+       if (PSO->m_bWarmStart && !psoComplete && lmCheckpointsExist) {
+           const std::string message = std::format("Checkpoint files from a previous Levenberg-Marquardt phase ({}) were found in {}, but the particle swarm "
+                                                   "phase is not finished under the current settings and will be continued, so the Levenberg-Marquardt phase "
+                                                   "must start again. Move or delete these files to continue the analysis.",
+                                                   LevenbergAlgorithm::CheckpointFilePattern(), std::filesystem::current_path().string());
+           std::cout << message << std::endl;
+           LogError(ERR_FILE_IO, message.c_str());
+           ExitProgram(1);
+       }
+
        PSO->BroadcastToWorkers(psoComplete);
 
        if (psoComplete) {
            // The best PSO solution was loaded by RestoreCompletedAnalysis(). The PSO output files were already preserved when the phase finished.
-           std::cout << "Warm start: the particle swarm phase is complete. Starting the Levenberg-Marquardt phase from its best solution." << std::endl;
+           if (lmCheckpointsExist) {
+               std::cout << "Warm start: the particle swarm phase is complete. Resuming the Levenberg-Marquardt phase from its checkpoints." << std::endl;
+           } else {
+               std::cout << "Warm start: the particle swarm phase is complete. Starting the Levenberg-Marquardt phase from its best solution." << std::endl;
+           }
 
        } else {
            // Solve the first phase. When warm starting, this resumes from the most recent PSO checkpoint.
@@ -1538,17 +1573,17 @@ void PSO_LEVMAR_Program([[maybe_unused]] int argC, [[maybe_unused]] StringType a
            }
        }
 
-       // Create the Levenberg-Marquardt algorithm and start it from the best PSO solution. Warm start is only supported for the particle swarm phase, so
-       // the Levenberg-Marquardt phase always starts from the beginning.
+       // Create the Levenberg-Marquardt algorithm
        LevenbergAlgorithm *LM = new LevenbergAlgorithm();
 
-       // The warm start setting applies to both phases, so turn it off for the Levenberg-Marquardt phase and tell the user
-       if (LM->m_bWarmStart) {
+       // The warm start setting applies to both phases. The Levenberg-Marquardt phase resumes only if the PSO phase was already finished and the
+       // Levenberg-Marquardt phase had started (checked above). Otherwise it starts from the beginning, so turn warm start off and tell the user.
+       if (LM->m_bWarmStart && !(psoComplete && lmCheckpointsExist)) {
            std::cout << "Warm start: the Levenberg-Marquardt phase starts from the beginning" << std::endl;
            LM->m_bWarmStart = false;
        }
 
-       // Start the Levenberg-Marquardt phase from the best PSO solution
+       // Start the Levenberg-Marquardt phase from the best PSO solution. When the phase resumes, its checkpoints replace this starting point.
        ParameterGroup* pParamGroup = LM->GetParamGroupPtr();
        for (int entryParam = 0; entryParam < pParamGroup->GetNumParams(); entryParam++) {
            pParamGroup->GetParamPtr(entryParam)->SetEstimatedValueTransformed(PSO->m_BestAlternative[entryParam]);
