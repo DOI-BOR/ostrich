@@ -27,6 +27,8 @@ Version History
 #include <string.h>
 #include <stdlib.h>
 #include <math.h>
+#include <iostream>
+#include <string>
 
 #include "Model.h"
 #include "AlgorithmABC.h"
@@ -541,6 +543,18 @@ void MissingTokenFailure(IroncladString token, IroncladString file)
    LogError(ERR_FILE_IO, msg);   
    ExitProgram(1);
 } /* end MissingTokenFailure() */
+
+/**************************************************************************************************************************************************************
+StopWithError()
+
+Reports a problem that prevents the analysis from continuing on the console and in the error log (OstErrors0.txt), then stops the program. Used where the
+message is built at run time, such as the warm start checks of the algorithms.
+**************************************************************************************************************************************************************/
+void StopWithError(const std::string& message, ErrorCodeType code) {
+    std::cout << message << std::endl;
+    LogError(code, message.c_str());
+    ExitProgram(1);
+}
 
 /******************************************************************************
 ExitProgram()

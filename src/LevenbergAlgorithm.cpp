@@ -48,17 +48,6 @@ std::filesystem::path CheckpointPath(int iteration) {
 }
 
 /**************************************************************************************************************************************************************
-StopWithError()
-
-Reports a problem that prevents the analysis from continuing on the console and in the error log (OstErrors0.txt), then stops the analysis.
-**************************************************************************************************************************************************************/
-void StopWithError(const std::string& message, ErrorCodeType code) {
-    std::cout << message << std::endl;
-    LogError(code, message.c_str());
-    ExitProgram(1);
-}
-
-/**************************************************************************************************************************************************************
 ReduceCentralSamples()
 
 For central differences, keeps only the upper sample of each parameter (every second sample) and its objective. The upper samples are then used with the
@@ -150,11 +139,11 @@ bool ReadPendingValue(const std::string& key, std::span<const std::string> value
 }
 
 /**************************************************************************************************************************************************************
-StatusName()
+CheckpointStatusName()
 
 Returns the name of a checkpoint status, as reported to the user.
 **************************************************************************************************************************************************************/
-std::string_view StatusName(GmlCheckpointStatus status) {
+std::string_view CheckpointStatusName(GmlCheckpointStatus status) {
     switch (status) {
         case GmlCheckpointStatus::Pending: return "pending";
         case GmlCheckpointStatus::Jacobian: return "jacobian";
@@ -172,94 +161,6 @@ Initialize data members to reasonable defaults. Certain defaults are then
 overridden by the settings of the BeginLevMarAlg block of the input file.
 ******************************************************************************/
 LevenbergAlgorithm::LevenbergAlgorithm() {
-
-    // todo: define each of these values
-    /*m_Alpha = 0.00;
-    m_Beta = 0.00;
-    m_Phi = 1E6;
-    m_PhiRatio = 1000.00;
-    m_PhiRelRed = 1000.00;
-    m_Converge = 1E-4;
-    m_RatioConv = 0.30;
-    m_RelRedConv = 0.01;
-    m_Lambda = 10.00;
-    m_LamSF = 1.1;
-    m_MaxLambdas = 10;
-    m_MaxIter = 30;
-    m_MoveLimit = 0.10; //limit parameter moves to 10% of current value
-    m_NumMS = 1;*/
-    //m_pList = NULL;
-
-    // Define each of these parameters
-    //m_NumObs = pObsGroup->GetNumObs();
-    //m_NumParams = pParamGroup->GetNumParams();
-
-    /*/NEW_PRINT("double", m_NumParams);
-    m_pUpgrade = new double[m_NumParams];
-
-    NEW_PRINT("double", m_NumParams);
-    m_pTmpVec = new double[m_NumParams];
-
-    NEW_PRINT("double", m_NumObs);
-    m_pGamma = new double[m_NumObs];
-
-    NEW_PRINT("double *", m_NumParams);
-    m_pPbyP1 = new double* [m_NumParams];
-
-    NEW_PRINT("double *", m_NumParams);
-    m_pPbyP2 = new double* [m_NumParams];
-
-    NEW_PRINT("double *", m_NumParams);
-    m_pPbyO1 = new double* [m_NumParams];
-
-    NEW_PRINT("double *", m_NumParams);
-    m_pPbyO2 = new double* [m_NumParams];
-
-    NEW_PRINT("double *", m_NumParams);
-    m_pScale = new double* [m_NumParams];
-    MEM_CHECK(m_pScale);*/
-
-    /*for (i = 0; i < m_NumParams; i++) {
-        NEW_PRINT("double", m_NumParams);
-        m_pPbyP1[i] = new double[m_NumParams];
-    }
-    for (i = 0; i < m_NumParams; i++) {
-        NEW_PRINT("double", m_NumParams);
-        m_pPbyP2[i] = new double[m_NumParams];
-    }
-    for (i = 0; i < m_NumParams; i++) {
-        NEW_PRINT("double", m_NumObs);
-        m_pPbyO1[i] = new double[m_NumObs];
-    }
-    for (i = 0; i < m_NumParams; i++) {
-        NEW_PRINT("double", m_NumObs);
-        m_pPbyO2[i] = new double[m_NumObs];
-    }
-    for (i = 0; i < m_NumParams; i++) {
-        NEW_PRINT("double", m_NumParams);
-        m_pScale[i] = new double[m_NumParams];
-    }
-    MEM_CHECK(m_pScale[i - 1]);*/
-
-    //fill in non-diagonal scale elements
-    /*for (i = 0; i < m_NumParams; i++) {
-        for (j = 0; j < m_NumParams; j++) {
-            m_pScale[i][j] = 0.00;
-        }
-    }*/
-
-
-    //set up statistics class   
-    //NEW_PRINT("StatsClass", 1);
-    //m_pStats = new StatsClass();
-    //MEM_CHECK(m_pStats);
-    //RegisterStatsPtr(m_pStats);
-
-    //m_pJacob = NULL;
-    //m_pJacobUW = NULL;
-    //m_pJacobT = NULL;
-    //m_pNormal = NULL;
-
 
     // Read the input file into memory
     ConfigFile config(GetInFileName(), "LevenbergAlgorithm::CTOR");
@@ -319,62 +220,11 @@ Destroy()
 Frees up the various matrices and vectors used by the algorithm.
 ******************************************************************************/
 void LevenbergAlgorithm::Destroy(void) {
-    //ParameterList* pList, * pNext;
-    //int i;
-
-    //delete[] m_pUpgrade;
-    //delete[] m_pTmpVec;
-    //delete[] m_pGamma;
-
-    //for (i = 0; i < m_NumParams; i++) { delete[] m_pPbyP1[i]; }
-    //delete[] m_pPbyP1;
-
-    //for (i = 0; i < m_NumParams; i++) { delete[] m_pPbyP2[i]; }
-    //delete[] m_pPbyP2;
-
-    //for (i = 0; i < m_NumParams; i++) { delete[] m_pPbyO1[i]; }
-    //delete[] m_pPbyO1;
-
-    //for (i = 0; i < m_NumParams; i++) { delete[] m_pPbyO2[i]; }
-    //delete[] m_pPbyO2;
-
-    //for (i = 0; i < m_NumParams; i++) { delete[] m_pScale[i]; }
-    //delete[] m_pScale;
-
-    ////free up the model backups used in lambda trials
-    //delete m_pNonBkup;
-    //delete m_pInitBkup;
-    //delete m_pDecBkup;
-    //delete m_pIncBkup;
-    //delete m_pStats;
-
-    //if (m_pList != NULL) {
-    //    pList = m_pList;
-    //    while (pList->pNxt != NULL) {
-    //        pNext = pList->pNxt; //isolate parameter
-    //        pList->pNxt = pNext->pNxt; //unlink paramter
-    //        //free up parameter
-    //        delete[] pNext->p.v;
-    //        delete pNext;
-    //    }
-    //    //free up head of list
-    //    delete[] m_pList->p.v;
-    //    delete m_pList;
-    //}
 
     IncDtorCount();
 }/* end Destroy() */
 
 
-
-/******************************************************************************
-WarmStart()
-
-Not used. Warm start is handled by Optimize(), which restores the analysis from
-the checkpoint files of a previous run (see RestoreCheckpoints()).
-******************************************************************************/
-void LevenbergAlgorithm::WarmStart(void) {
-}
 
 /******************************************************************************
 Optimize()
@@ -419,99 +269,51 @@ void LevenbergAlgorithm::Optimize(void) {
     // Initialize the workers
     ConfigureWorkers(solveCounts);
 
-    // State of the solution loop
-    LoopState state;
-
-    //handle warm start
-    if(m_bWarmStart) {
-        // Restore the analysis from the checkpoints, reconciling any changes to the input file
-        state = RestoreCheckpoints(checkpoints);
-
-    } else {
-        // Start a clean analysis
-        WriteSetup2("LevenbergAlgorithm", m_ExecCmd, m_pObjFunc->GetObjFuncStr(), m_pParamGroup->GetNumParams(), m_pParamGroup->GetNumTiedParams());
-        WriteStartingMetrics();
-
-        // Get the values out of the parameter group
-        std::vector<double> currentValues;
-
-        for (int entry = 0; entry < m_pParamGroup->GetNumParams(); entry++) {
-            ParameterABC* temp = m_pParamGroup->GetParamPtr(entry);
-
-            currentValues.push_back(temp->GetEstimatedValueTransformed());
-            state.upperValues.push_back(temp->GetUpperBoundTransformed());
-            state.lowerValues.push_back(temp->GetLowerBoundTransformed());
-        }
-
-        // Initialize the sample
-        CalculateJacobianParameters(currentValues, state.lowerValues, state.upperValues, m_StepSize, m_StepToleranceMaximum, m_DerivativeType, state.samples,
-                                    state.lockedParameters);
-
-        // Set the initial condition as the last sample, solved with the Jacobian samples, and as the current values
-        state.samples.push_back(currentValues);
-        state.includesBasePoint = true;
-
-        // Need to set the initial condition as the best best alternative
-        m_BestAlternative = currentValues;
-
-        // Toggle the jacobian solve flag to indicate to start with jacobian evaluation
-        state.jacobianSolve = true;
-
-        // Checkpoint the samples of the first iteration
-        WriteCheckpointPending(state.samples, state.lockedParameters, state.includesBasePoint);
+    // Current bounds of the parameters (transformed), used by both starts and by the solution loop
+    std::vector<double> lowerValues;
+    std::vector<double> upperValues;
+    for (int entryParameter = 0; entryParameter < m_pParamGroup->GetNumParams(); entryParameter++) {
+        lowerValues.push_back(m_pParamGroup->GetParamPtr(entryParameter)->GetLowerBoundTransformed());
+        upperValues.push_back(m_pParamGroup->GetParamPtr(entryParameter)->GetUpperBoundTransformed());
     }
 
-    // Define the initial population to solve
-    std::vector<std::vector<double>> samples = std::move(state.samples);
-    std::vector<bool> lockedParameters = std::move(state.lockedParameters);
-
-    // Define the initial jacobian
-    std::vector<std::vector<double>> jacobian = std::move(state.jacobian);
-    std::vector<double> lowerValues = std::move(state.lowerValues);
-    std::vector<double> upperValues = std::move(state.upperValues);
-
-    // Create a flag to indicate if in Jacobian or linear search mode
-    bool jacobianSolve = state.jacobianSolve;
-
-    // Create a flag to indicate if the base point is the last sample, solved with the Jacobian samples
-    bool includesBasePoint = state.includesBasePoint;
+    // Working values of the solution loop, from a new analysis or restored from the checkpoints
+    LoopState state = m_bWarmStart ? RestoreCheckpoints(checkpoints, lowerValues, upperValues) : StartAnalysis(lowerValues, upperValues);
 
     // Enter the solution loop
-    std::vector<double> objectivesJacobian = std::move(state.objectivesJacobian);
-    bool continueIterations = state.continueIterations;
-
-    while (continueIterations) {
+    while (state.continueIterations) {
 
         // Solve for the Jacobian
-        if (jacobianSolve) {
+        if (state.jacobianSolve) {
             // Initialize the objectives for the solve
-            objectivesJacobian = std::vector<double>(samples.size(), INFINITY);
+            state.objectivesJacobian = std::vector<double>(state.samples.size(), INFINITY);
 
             // Solve the samples
-            ManageSingleObjectiveIterations(samples, 0, m_pParamGroup->GetNumParams(), objectivesJacobian);
+            ManageSingleObjectiveIterations(state.samples, 0, m_pParamGroup->GetNumParams(), state.objectivesJacobian);
 
             // Set the base point as the best. This is the initial condition in iteration zero, or a best solution moved by a warm start.
-            if (includesBasePoint) {
-                m_BestObjective = objectivesJacobian.back();
+            if (state.includesBasePoint) {
+                m_BestObjective = state.objectivesJacobian.back();
 
-                objectivesJacobian.pop_back();
-                samples.pop_back();
-                includesBasePoint = false;
+                state.objectivesJacobian.pop_back();
+                state.samples.pop_back();
+                state.includesBasePoint = false;
             }
 
             // Evaluate for the Jacobian matrix
-            CalculateJacobian2(m_BestAlternative, m_BestObjective, objectivesJacobian, samples, m_DerivativeType, lockedParameters, jacobian);
+            CalculateJacobian2(m_BestAlternative, m_BestObjective, state.objectivesJacobian, state.samples, m_DerivativeType, state.lockedParameters,
+                               state.jacobian);
 
             // Write the gradient information to the checkpoint file
-            WriteCheckpointJacobian(samples, objectivesJacobian, lockedParameters, jacobian.back());
+            WriteCheckpointJacobian(state.samples, state.objectivesJacobian, state.lockedParameters, state.jacobian.back());
 
             // Handle any adjustements needed to the jacobian samples
             if (m_DerivativeType == FIRST_CENTRAL) {
-                ReduceCentralSamples(samples, objectivesJacobian);
+                ReduceCentralSamples(state.samples, state.objectivesJacobian);
             }
 
             // Toggle the jacobian solve to indicate lambda compute
-            jacobianSolve = false;
+            state.jacobianSolve = false;
 
         }
 
@@ -519,8 +321,8 @@ void LevenbergAlgorithm::Optimize(void) {
         double bestObjectiveGradient;
         int bestObjectiveIndexGradient;
 
-        GetBestSingleObjective(objectivesJacobian, bestObjectiveGradient, bestObjectiveIndexGradient);
-        std::vector<double> bestAlternativeGradient = samples[bestObjectiveIndexGradient];
+        GetBestSingleObjective(state.objectivesJacobian, bestObjectiveGradient, bestObjectiveIndexGradient);
+        std::vector<double> bestAlternativeGradient = state.samples[bestObjectiveIndexGradient];
 
 
         // Go into a line search for the solution while lambdas produce improvement
@@ -529,9 +331,9 @@ void LevenbergAlgorithm::Optimize(void) {
         int lambdaDirection;
         std::vector<double> objectivesLambda;
 
-        while (!jacobianSolve) {
+        while (!state.jacobianSolve) {
             // Clear the existing samples
-            samples.clear();
+            state.samples.clear();
 
             // Create the lambdas
             std::vector<double> lambdas;
@@ -549,11 +351,12 @@ void LevenbergAlgorithm::Optimize(void) {
                 // Calculate the parameter correction
                 for (int entryParameter = 0; entryParameter < m_pParamGroup->GetNumParams(); entryParameter++) {
                     // Calculate the delta for the parameter
-                    if (lockedParameters[entryParameter]) {
+                    if (state.lockedParameters[entryParameter]) {
                         delta[entryParameter] = m_BestAlternative[entryParameter];
                     } else {
-                        double parameterDelta = (jacobian[m_Iteration][entryParameter] * (m_BestObjective - objectivesJacobian[entryParameter])) /
-                            (pow(jacobian[m_Iteration][entryParameter], 2) * (1 + lambdas[entryLambda]));
+                        double parameterDelta =
+                            (state.jacobian[m_Iteration][entryParameter] * (m_BestObjective - state.objectivesJacobian[entryParameter])) /
+                            (pow(state.jacobian[m_Iteration][entryParameter], 2) * (1 + lambdas[entryLambda]));
 
                         // Append into the delta vector
                         delta[entryParameter] += parameterDelta + m_BestAlternative[entryParameter];
@@ -575,15 +378,15 @@ void LevenbergAlgorithm::Optimize(void) {
                 }
 
                 // Push into the sample vector for evalation
-                samples.push_back(delta);
+                state.samples.push_back(delta);
             }
 
             // Evaluate the line search across the deltas
             // Initialize the objectives for the solve
-            objectivesLambda = std::vector<double>(samples.size(), INFINITY);
+            objectivesLambda = std::vector<double>(state.samples.size(), INFINITY);
 
             // Solve the samples
-            ManageSingleObjectiveIterations(samples, 0, m_pParamGroup->GetNumParams(), objectivesLambda);
+            ManageSingleObjectiveIterations(state.samples, 0, m_pParamGroup->GetNumParams(), objectivesLambda);
 
             // Adjust additional lambdas if greater than a single lambda is utilized
             if (lambdas.size() > 1 || m_LambdasMinimum > 1) {
@@ -601,7 +404,7 @@ void LevenbergAlgorithm::Optimize(void) {
                 // Set the behavior for the next iteration
                 if (*std::min_element(objectivesLambda.begin(), objectivesLambda.end()) > m_BestObjective) {
                     // All solutions are greater than the current best. Break from the lambda loop
-                    jacobianSolve = true;
+                    state.jacobianSolve = true;
                 } else {
                     // Solution has improved. 
                     if (minLambdaIndex == maxLambdaIndex) {
@@ -621,7 +424,7 @@ void LevenbergAlgorithm::Optimize(void) {
 
                     } else {
                         // Solution is not bound by lambda. Break from the lambda loop.
-                        jacobianSolve = true;
+                        state.jacobianSolve = true;
                     }
                 } 
 
@@ -630,7 +433,7 @@ void LevenbergAlgorithm::Optimize(void) {
 
             } else {
                 // Direciton has not been established. Transition back to the Jacobian solve.
-                jacobianSolve = true;
+                state.jacobianSolve = true;
             }
         }
 
@@ -639,7 +442,7 @@ void LevenbergAlgorithm::Optimize(void) {
         int bestObjectiveIndexIteration;
         
         GetBestSingleObjective(objectivesLambda, bestObjectiveIteration, bestObjectiveIndexIteration);
-        std::vector<double> bestAlterativeIteration = samples[bestObjectiveIndexIteration];
+        std::vector<double> bestAlterativeIteration = state.samples[bestObjectiveIndexIteration];
 
         // Compare to the best result from the gradient operation swap, if needed
         if (bestObjectiveGradient < bestObjectiveIteration) {
@@ -664,8 +467,8 @@ void LevenbergAlgorithm::Optimize(void) {
             temp->SetEstimatedValueTransformed(m_BestAlternative[entryParam]);
         }
 
-        // Write iterationr result to the log file, unless a resumed iteration was already recorded before the analysis was interrupted
-        if (m_Iteration != m_RecordedIteration) {
+        // Write iteration result to the log file, unless a resumed iteration was already recorded before the analysis was interrupted
+        if (!(m_bResumed && m_Iteration == m_ResumedIteration && IsIterationRecorded(m_Iteration))) {
             WriteRecord2(m_Iteration, m_BestObjective, m_ObjectiveTolerance, m_pObsGroup, m_pObjFunc, m_pParamGroup);
         }
 
@@ -679,7 +482,7 @@ void LevenbergAlgorithm::Optimize(void) {
 
         // Determine if the solve should continue
         if (!(m_Iteration < m_NumIterationMaximum && m_StepSize >= m_StepToleranceMaximum)) {
-            continueIterations = false;
+            state.continueIterations = false;
         }
 
         // Adjust the step size if necessary
@@ -692,23 +495,24 @@ void LevenbergAlgorithm::Optimize(void) {
         WriteCheckpointEvaluated(m_Iteration - 1);
 
         // Regenerate the jacobian sample matrix
-        if (continueIterations) {
+        if (state.continueIterations) {
             // Clear the sample vectors
-            samples.clear();
+            state.samples.clear();
 
             // Clear the objective vectors
-            lockedParameters.clear();
-            objectivesJacobian.clear();
+            state.lockedParameters.clear();
+            state.objectivesJacobian.clear();
             objectivesLambda.clear();
 
             // Update the samples for the new jacobian location
-            CalculateJacobianParameters(m_BestAlternative, lowerValues, upperValues, m_StepSize, m_StepToleranceMaximum, m_DerivativeType, samples, lockedParameters);
+            CalculateJacobianParameters(m_BestAlternative, lowerValues, upperValues, m_StepSize, m_StepToleranceMaximum, m_DerivativeType, state.samples,
+                                        state.lockedParameters);
 
             // Checkpoint the samples of the next iteration
-            WriteCheckpointPending(samples, lockedParameters, false);
+            WriteCheckpointPending(state.samples, state.lockedParameters, false);
 
             // Toggle the Jacobian solve to true to continue normal solve proceedures
-            jacobianSolve = true;
+            state.jacobianSolve = true;
         }
     }
 
@@ -832,19 +636,6 @@ Returns the pattern of the checkpoint file names, OstGmlIteration_<iteration>.tx
 **************************************************************************************************************************************************************/
 std::string LevenbergAlgorithm::CheckpointFilePattern() {
     return std::format("{}<iteration>{}", kCheckpointStem, kCheckpointExtension);
-}
-
-/**************************************************************************************************************************************************************
-ParameterNames()
-
-Returns the names of the parameters, in the order used by every parameter vector.
-**************************************************************************************************************************************************************/
-std::vector<std::string> LevenbergAlgorithm::ParameterNames() {
-    std::vector<std::string> names;
-    for (int entryParameter = 0; entryParameter < m_pParamGroup->GetNumParams(); entryParameter++) {
-        names.emplace_back(m_pParamGroup->GetParamPtr(entryParameter)->GetName());
-    }
-    return names;
 }
 
 /**************************************************************************************************************************************************************
@@ -1219,6 +1010,42 @@ std::vector<GmlCheckpoint> LevenbergAlgorithm::ReadCheckpoints() {
 }
 
 /**************************************************************************************************************************************************************
+StartAnalysis()
+
+Starts a new analysis, and returns the working values of the solution loop. The Jacobian samples of iteration zero are created around the initial parameter
+values, which are solved with the samples as the base point (the last sample), and the samples are checkpointed.
+**************************************************************************************************************************************************************/
+LevenbergAlgorithm::LoopState LevenbergAlgorithm::StartAnalysis(const std::vector<double>& lowerValues, const std::vector<double>& upperValues) {
+
+    // Write the information to the primary log file
+    WriteSetup2("LevenbergAlgorithm", m_ExecCmd, m_pObjFunc->GetObjFuncStr(), m_pParamGroup->GetNumParams(), m_pParamGroup->GetNumTiedParams());
+    WriteStartingMetrics();
+
+    // Get the initial values out of the parameter group
+    std::vector<double> currentValues;
+    for (int entryParameter = 0; entryParameter < m_pParamGroup->GetNumParams(); entryParameter++) {
+        currentValues.push_back(m_pParamGroup->GetParamPtr(entryParameter)->GetEstimatedValueTransformed());
+    }
+
+    // Create the Jacobian samples of iteration zero
+    LoopState state;
+    CalculateJacobianParameters(currentValues, lowerValues, upperValues, m_StepSize, m_StepToleranceMaximum, m_DerivativeType, state.samples,
+                                state.lockedParameters);
+
+    // Set the initial condition as the last sample, solved with the Jacobian samples, and as the best alternative
+    state.samples.push_back(currentValues);
+    state.includesBasePoint = true;
+    m_BestAlternative = currentValues;
+
+    // Start with the solve of the Jacobian samples
+    state.jacobianSolve = true;
+
+    // Checkpoint the samples of the first iteration
+    WriteCheckpointPending(state.samples, state.lockedParameters, state.includesBasePoint);
+    return state;
+}
+
+/**************************************************************************************************************************************************************
 RestoreCheckpoints()
 
 Restores the analysis from the checkpoints of every iteration, and returns the state of the solution loop. The Jacobian of each finished iteration is
@@ -1234,7 +1061,8 @@ The parameters must match the current setup, otherwise the analysis stops with a
 - If the bounds changed, the best solution is moved inside the new bounds. A moved best solution is solved again with the next samples.
 - If the bounds or the derivative type changed, the samples of an unfinished iteration are created again (and its Jacobian, if any, is discarded).
 **************************************************************************************************************************************************************/
-LevenbergAlgorithm::LoopState LevenbergAlgorithm::RestoreCheckpoints(const std::vector<GmlCheckpoint>& checkpoints) {
+LevenbergAlgorithm::LoopState LevenbergAlgorithm::RestoreCheckpoints(const std::vector<GmlCheckpoint>& checkpoints, const std::vector<double>& lowerValues,
+                                                                     const std::vector<double>& upperValues) {
 
     const GmlCheckpoint& latest = checkpoints.back();
     const int numberOfParameters = m_pParamGroup->GetNumParams();
@@ -1245,7 +1073,7 @@ LevenbergAlgorithm::LoopState LevenbergAlgorithm::RestoreCheckpoints(const std::
         m_WarmStartNotes.push_back(std::move(text));
     };
 
-    std::cout << std::format("Warm start: resuming from {} ({})", latest.file.filename().string(), StatusName(latest.status)) << std::endl;
+    std::cout << std::format("Warm start: resuming from {} ({})", latest.file.filename().string(), CheckpointStatusName(latest.status)) << std::endl;
 
     //---------------------------------------------------------------------------------------------------------------------------------------------------------
     // Parameters
@@ -1259,12 +1087,8 @@ LevenbergAlgorithm::LoopState LevenbergAlgorithm::RestoreCheckpoints(const std::
         }
     }
 
-    // Bounds of the current setup
+    // Working values of the solution loop
     LoopState state;
-    for (int entryParameter = 0; entryParameter < numberOfParameters; entryParameter++) {
-        state.lowerValues.push_back(m_pParamGroup->GetParamPtr(entryParameter)->GetLowerBoundTransformed());
-        state.upperValues.push_back(m_pParamGroup->GetParamPtr(entryParameter)->GetUpperBoundTransformed());
-    }
 
     //---------------------------------------------------------------------------------------------------------------------------------------------------------
     // Settings. The current values from the input file are used, and any change is reported.
@@ -1304,7 +1128,7 @@ LevenbergAlgorithm::LoopState LevenbergAlgorithm::RestoreCheckpoints(const std::
     if (derivativeChanged) {
         note(std::format("DerivativeType changed from {} to {}", DerivativeTypeName(latest.derivativeType), DerivativeTypeName(m_DerivativeType)));
     }
-    const bool boundsChanged = latest.lowerBounds != state.lowerValues || latest.upperBounds != state.upperValues;
+    const bool boundsChanged = latest.lowerBounds != lowerValues || latest.upperBounds != upperValues;
     if (boundsChanged) {
         note("Parameter bounds changed");
     }
@@ -1347,7 +1171,7 @@ LevenbergAlgorithm::LoopState LevenbergAlgorithm::RestoreCheckpoints(const std::
     // Move the best solution inside the current bounds. A moved solution has not been solved, so it is solved with the next samples.
     bool moved = false;
     for (int entryParameter = 0; entryParameter < numberOfParameters; entryParameter++) {
-        const double value = std::clamp(m_BestAlternative[entryParameter], state.lowerValues[entryParameter], state.upperValues[entryParameter]);
+        const double value = std::clamp(m_BestAlternative[entryParameter], lowerValues[entryParameter], upperValues[entryParameter]);
         moved = moved || value != m_BestAlternative[entryParameter];
         m_BestAlternative[entryParameter] = value;
     }
@@ -1365,7 +1189,7 @@ LevenbergAlgorithm::LoopState LevenbergAlgorithm::RestoreCheckpoints(const std::
     const auto createSamples = [&](bool includesBasePoint) {
         state.samples.clear();
         state.lockedParameters.clear();
-        CalculateJacobianParameters(m_BestAlternative, state.lowerValues, state.upperValues, m_StepSize, m_StepToleranceMaximum, m_DerivativeType,
+        CalculateJacobianParameters(m_BestAlternative, lowerValues, upperValues, m_StepSize, m_StepToleranceMaximum, m_DerivativeType,
                                     state.samples, state.lockedParameters);
         state.includesBasePoint = includesBasePoint;
         if (includesBasePoint) {
@@ -1413,11 +1237,6 @@ LevenbergAlgorithm::LoopState LevenbergAlgorithm::RestoreCheckpoints(const std::
         }
     }
 
-    // An unfinished iteration may have been recorded before the analysis was interrupted
-    if (!finished && IsIterationRecorded(m_Iteration)) {
-        m_RecordedIteration = m_Iteration;
-    }
-
     // Remember how the analysis resumed, for the ending metrics
     m_bResumed = true;
     m_ResumedIteration = latest.iteration;
@@ -1426,625 +1245,6 @@ LevenbergAlgorithm::LoopState LevenbergAlgorithm::RestoreCheckpoints(const std::
     // Return the state of the solution loop to the calling function
     return state;
 }
-
-
-
-/******************************************************************************
-CopyPoint()
-
-Copy data from one point to another.
-******************************************************************************/
-/*void LevenbergAlgorithm::CopyPoint(MyPoint* from, MyPoint* to, int np) {
-   int i;
-
-   for(i = 0; i < np; i++)
-   {
-      to->v[i] = from->v[i];
-   }
-}*//* end CopyPoint() */
-
-/******************************************************************************
-GetMinDist()
-
-Compute minimum distance from prospective point to previously evaluated
-points.
-******************************************************************************/
-//double LevenbergAlgorithm::GetMinDist(MyPoint * Point, ParameterList * List)
-//{
-//   ParameterList * pCur;
-//   int i, np;
-//   double d, dmin;
-//   double v1, v2;
-//
-//   dmin = NEARLY_HUGE;
-//   np = m_pModel->GetParamGroupPtr()->GetNumParams();
-//
-//   for(pCur = List; pCur != NULL; pCur = pCur->pNxt)
-//   {
-//      d = 0.00;
-//      for(i = 0; i < np; i++)
-//      {
-//         v1 = Point->v[i];
-//         v2 = pCur->p.v[i];
-//         d += (v1-v2)*(v1-v2);
-//      }/* end for() */
-//      d = sqrt(d);
-//
-//      if(d < dmin) dmin = d;
-//   }/* end for() */   
-//
-//   return dmin;
-//}/* end GetMinDist() */
-
-/******************************************************************************
-GetRndParamSet()
-
-Generate a random parameter set.
-******************************************************************************/
-/*void LevenbergAlgorithm::GetRndParamSet(MyPoint * Point)
-{
-   int i, np;
-   double lwr, upr, range, r;
-
-   np = m_pModel->GetParamGroupPtr()->GetNumParams();
-
-   for(i = 0; i < np; i++)
-   {
-      lwr = m_pModel->GetParamGroupPtr()->GetParamPtr(i)->GetLowerBoundTransformed();
-      upr = m_pModel->GetParamGroupPtr()->GetParamPtr(i)->GetUpperBoundTransformed();
-      range = upr - lwr;
-      r = (double)MyRand() / (double)MY_RAND_MAX;
-      Point->v[i] = (r * range) + lwr;
-   }
-}*//* end GetRndParamSet() */
-
-/******************************************************************************
-CalibrateGML()
-
-Perform calibration using Levenberg-Marquardt, equivalent to one application
-of GML-MS.
-******************************************************************************/
-//void LevenbergAlgorithm::CalibrateGML(void)
-//{
-//   static int GMLcount = 0;
-//   StatusStruct pStatus;
-//   double oldPhi;
-//   double * pMinJac;
-//   int done;
-//   int id;
-//   
-//   MPI_Comm_rank(MPI_COMM_WORLD, &id);
-//
-//   m_CurIter = 0;
-//
-//   //write banner
-//   WriteBanner(m_pModel, "iter  obj. function  ", "lambda");
-//
-//   m_Phi = m_pModel->Execute();
-//   m_pModel->SaveBest(0); //save the input and output files of the best configuration
-//   m_BestSavedPhi = m_Phi;
-//   InsertParamSet();
-//   m_NumEvals++;
-// 
-//   //write iteration data
-//   WriteRecord(m_pModel, 0, m_Phi, m_Lambda);
-//   pStatus.curIter = 0;
-//   pStatus.maxIter = m_MaxIter;
-//   pStatus.pct = (((float)100.00*(float)GMLcount)/(float)m_NumMS);
-//   pStatus.numRuns = m_pModel->GetCounter();
-//   WriteStatus(&pStatus);
-//
-//   //main loop, iterates using Levenberg-Marquardt alg.
-//   done = 0;
-//   while(done == 0)
-//   {
-//      if(IsQuit() == true)
-//      { 
-//         done = 1;
-//         MPI_Bcast(&done, 1, MPI_INTEGER, 0, MPI_COMM_WORLD);
-//         break;
-//      }
-//
-//      m_CurIter++;
-//
-//      /* ----------------------------------------------------
-//      Calculate the Jacobian matrix, possibly in parallel.
-//      ------------------------------------------------------ */
-//      CalcJacobian();
-//      pMinJac = m_pStats->GetMinJac();
-//
-//      if(id == 0)
-//      {
-//         CalcNormal(); //calculate the normal matrix
-//         CalcScale(); //calculate the scale matrix
-//         //determine best lambda for current iteration
-//         oldPhi = m_Phi;
-//         AdjustLambda();
-//
-//         //check move against the best Jacobian evaluation
-//         if(pMinJac[0] < m_Phi)
-//         {
-//            m_Phi = pMinJac[0];
-//            //use the min Jacobian data to adjust model and parameter and observation groups
-//            m_pModel->SetObjFuncVal(pMinJac[0]);
-//            m_pModel->GetParamGroupPtr()->WriteParams(&(pMinJac[1]));
-//            m_pModel->GetObsGroupPtr()->WriteObservations(&(pMinJac[1+m_NumParams]));
-//         }/* end if() */
-//            
-//         //check for convergence
-//         m_PhiRatio = m_Phi / oldPhi;
-//         m_PhiRelRed = fabs(1.00 - m_PhiRatio);
-//
-//         //write iteration data
-//         WriteRecord(m_pModel, m_CurIter, m_Phi, m_Lambda);
-//         pStatus.curIter = m_CurIter;
-//         pStatus.pct = (((float)100.00*(float)GMLcount)/(float)m_NumMS) + 
-//                       (((float)100.00*(float)m_CurIter)/((float)m_MaxIter*(float)m_NumMS));
-//         pStatus.numRuns = m_pModel->GetCounter();
-//         WriteStatus(&pStatus);
-//
-//         if ((m_CurIter >= m_MaxIter) ||
-//            (m_PhiRelRed < m_Converge) ||
-//            ((oldPhi - m_Phi) < m_Converge))
-//         {
-//            done = 1;
-//            pStatus.pct = (((float)100.00*(float)GMLcount+1)/(float)m_NumMS);
-//         }/* end if() */
-//      }/* end if(master processor) */
-//      MPI_Bcast(&done, 1, MPI_INTEGER, 0, MPI_COMM_WORLD);
-//
-//      //perform intermediate bookkeeping
-//      m_pModel->Bookkeep(false);
-//   }/* end while() */
-//   m_NumIters = m_CurIter;
-//   GMLcount++;
-//}/* end CalibrateGML() */
-
-/******************************************************************************
-CalcJacobian()
-
-Calculate the Jacobian matrix (matrix of dObs/dParams) using the algorithm
-in the Statistics Class.
-******************************************************************************/
-/*void LevenbergAlgorithm::CalcJacobian(void)
-{
-   m_pJacob   = m_pStats->CalcJacobian(&m_BestSavedPhi);
-   m_pJacobT  = m_pStats->GetJacobT();
-   m_pJacobUW = m_pStats->GetJacobUW();
-   m_pStats->AdjustJacobian();
-}*//* end CalcJacobian() */
-
-/******************************************************************************
-CalcNormal()
-
-Calculate what is known as the 'normal' regression matrix:
-   (J^T)*Q*J.
-******************************************************************************/
-/*void LevenbergAlgorithm::CalcNormal(void)
-{   
-   m_pNormal = m_pStats->CalcNormal();
-}*//* end CalcNormal() */
-
-/******************************************************************************
-CalcScale()
-
-Calculate the scaling matrix. It is an all diagonal matrix that scales the
-'normal' matrix so as to avoid numerical round-off errors and instability 
-problems.
-******************************************************************************/
-//void LevenbergAlgorithm::CalcScale(void)
-//{
-//   int i, p;   
-//
-//   p = m_NumParams - m_pStats->GetNumHeldParams();
-//   for(i = 0; i < p; i++)
-//   {
-//      m_pScale[i][i] = (1.00 / sqrt(m_pNormal[i][i]));
-//   }/* end for() */  
-//}/* end CalcScale() */
-
-/******************************************************************************
-AdjustLambda()
-
-Modify lambda in various ways to determine the best lambda for the current 
-iteration. Reducing lambda is favored, but increasing lambda and leaving lambda
-at its current value are also tested.
-******************************************************************************/
-//void LevenbergAlgorithm::AdjustLambda(void)
-//{   
-//   int iter;
-//   double oldPhi, phiConst, phiDec, phiInc, phiTry;
-//   double lamConst, lamDec, lamInc, lamTry;   
-//      
-//   lamConst = m_Lambda;
-//   lamDec   = m_Lambda / m_LamSF;
-//   lamInc   = m_Lambda * m_LamSF;
-//
-//   //display banner
-//   WriteInnerEval(WRITE_LEV, m_MaxLambdas, '.');
-//   
-//   //Compute initial lambda effects
-//   WriteInnerEval(1, m_MaxLambdas, '.');
-//   m_pInitBkup->Store();
-//   phiConst =  TryLambda(lamConst); //non-adjusted lambda trial
-//   m_pNonBkup->Store();
-//
-//   WriteInnerEval(2, m_MaxLambdas, '-');
-//   m_pInitBkup->SemiRestore();
-//   phiDec = TryLambda(lamDec); //decreased lambda trial
-//   m_pDecBkup->Store(); 
-//
-//   WriteInnerEval(3, m_MaxLambdas, '+');
-//   m_pInitBkup->SemiRestore();
-//   phiInc = TryLambda(lamInc); //increased lambda trial
-//   m_pIncBkup->Store();
-//   m_pInitBkup->SemiRestore();
-//
-//   iter = 3;
-//
-//   //check to see if none of the lambda adjustments were effective
-//   if((m_Phi < phiConst) && (m_Phi < phiDec) && (m_Phi < phiInc))
-//   {
-//      m_Lambda /= m_LamSF;
-//      WriteInnerEval(WRITE_ENDED, m_MaxLambdas, 'n');
-//      return;
-//   }/* end if() */
-//
-//   /*------------------------------------------------
-//   Decreasing lambda caused obj. func. to decrease...
-//   and more so than a constant or increasing lambda
-//   ------------------------------------------------*/
-//   if((phiDec < m_Phi) && (phiDec <= phiInc) && (phiDec <= phiConst))
-//   {         
-//      oldPhi = m_Phi;
-//      m_pDecBkup->SemiRestore();
-//      while(iter < m_MaxLambdas)
-//      {
-//         //converged?
-//         m_PhiRatio = phiDec / oldPhi;
-//         m_PhiRelRed = 1.00 - m_PhiRatio;
-//         if((m_PhiRatio < m_RatioConv) || 
-//            ((m_PhiRelRed < m_RelRedConv) && (m_PhiRelRed > 0.00)))
-//         {
-//            //update phi, lambda
-//			m_pDecBkup->SemiRestore();
-//            m_Phi = phiDec;
-//            m_Lambda = lamDec;
-//            WriteInnerEval(WRITE_ENDED, m_MaxLambdas, 'c');
-//            return;
-//         }/* end if() */
-//
-//         //try decreasing lambda
-//         WriteInnerEval(iter+1, m_MaxLambdas, '-');
-//         lamTry = lamDec / m_LamSF;
-//         oldPhi = phiDec;
-//         phiTry = TryLambda(lamTry);
-//         
-//         if(phiTry < oldPhi) //obj. reduced, accept trial move
-//         {   
-//            phiDec = phiTry;
-//            lamDec = lamTry;            
-//            m_pDecBkup->Store();            
-//         }/* end if() */
-//         else { break;} //failed to reduce, reject move and exit loop.
-//         iter++;         
-//      }/* end while */      
-//   }/* end if() */
-//
-//   /*------------------------------------------------
-//   Increasing lambda caused obj. func. to decrease...
-//   and more so than a constant or decreasing lambda
-//   ------------------------------------------------*/
-//   if((phiInc < m_Phi) && (phiInc <= phiDec) && (phiInc <= phiConst))
-//   {         
-//      oldPhi = m_Phi;
-//      m_pIncBkup->SemiRestore();
-//      while(iter < m_MaxLambdas)
-//      {
-//         //converged?
-//         m_PhiRatio = phiInc / oldPhi;
-//         m_PhiRelRed = 1.00 - m_PhiRatio;
-//         if((m_PhiRatio < m_RatioConv) || 
-//            ((m_PhiRelRed < m_RelRedConv) && (m_PhiRelRed > 0.00)))
-//         {
-//            //update phi, lambda            
-//			m_pIncBkup->SemiRestore();
-//            m_Phi = phiInc;
-//            m_Lambda = lamInc;
-//            WriteInnerEval(WRITE_ENDED, m_MaxLambdas, 'c');
-//            return;
-//         }/* end if() */
-//
-//         //try increasing lambda
-//         WriteInnerEval(iter+1, m_MaxLambdas, '+');
-//         lamTry = lamInc * m_LamSF;
-//         oldPhi = phiInc;
-//         phiTry = TryLambda(lamTry);
-//         
-//         if(phiTry < oldPhi) //obj. reduced, accept trial move
-//         {
-//            phiInc = phiTry;
-//            lamInc = lamTry;            
-//            m_pIncBkup->Store();            
-//         }/* end if() */
-//         else { break;}//failed to reduce, reject move and exit loop.
-//         iter++;         
-//      }/* end while */      
-//   }/* end if() */
-//
-//   /*
-//   Didn't converge on a lambda, but some lambda(s) did reduce obj. func.
-//   Use the lambda that had the best result.
-//   */
-//   if((phiDec <= phiConst) && (phiDec <= phiInc))
-//   {     
-//      m_pDecBkup->SemiRestore();
-//      m_Phi = phiDec;
-//      m_Lambda = lamDec;
-//   }/* end if() */
-//   else if((phiConst <= phiDec) && (phiConst <= phiInc))
-//   {      
-//      m_pNonBkup->SemiRestore();
-//      m_Phi = phiConst;
-//      m_Lambda = lamConst;
-//   }/* end else if() */
-//   else
-//   {    
-//      m_pIncBkup->SemiRestore();
-//      m_Phi = phiInc;
-//      m_Lambda = lamInc;
-//   }/* end else() */
-//
-//   WriteInnerEval(WRITE_ENDED, m_MaxLambdas, 'y');
-//}/* end AdjustLambda() */
-
-/******************************************************************************
-TryLambda()
-
-Using the lambda argument, compute alpha (the Marquardt parameter) and the 
-associated upgrade vector. Then apply this upgrade vector to the current set
-of model parameters and execute the model.
-
-Returns: The value of the obj. function, as returned by the Model class.
-******************************************************************************/
-//double LevenbergAlgorithm::TryLambda(double lambda)
-//{
-//   double phi;
-//
-//   //fill in vector of residuals [needed by CalcUpgrade() and CalcBeta()]
-//   m_pResid = m_pStats->CalcResiduals();
-//   m_pStats->AdjustResiduals();
-//
-//   //solve for alpha (Marquardt parameter)
-//   CalcAlpha(lambda);
-//   //calculate the upgrade vector (the optimal direction)
-//   CalcUpgrade();
-//   //calculate the gamma vector (used in beta calculation)
-//   CalcGamma();
-//   /* Calculate beta, a factor that scales the upgrade vector 
-//   to achieve optimal step size */
-//   CalcBeta();
-//   //Update model parameters using beta and upgrade vector
-//   AdjModelParams();
-//   //Evaluate objective function at revised location
-//   phi = m_pModel->Execute();
-//   if(phi < m_BestSavedPhi)
-//   {
-//      m_pModel->SaveBest(0);
-//      m_BestSavedPhi = phi;
-//   }
-//   InsertParamSet();
-//   m_NumEvals++;
-//   return phi;
-//}/* end TryLambda() */
-
-/******************************************************************************
-CalcAlpha()
-
-Compute alpha, the Marquardt parameter, based on the given lambda value. 
-By definition, alpha = lambda/max(Si), where max(Si) is the maximum value of 
-the diagonal elements of the scale matrix.
-******************************************************************************/
-//void LevenbergAlgorithm::CalcAlpha(double lambda)
-//{
-//   int i, p;
-//   double max;
-//   double cur;
-//
-//   max = m_pScale[0][0]*m_pScale[0][0];
-//   p = m_NumParams - m_pStats->GetNumHeldParams();
-//   for(i = 0; i < p; i++)
-//   {
-//      cur = m_pScale[i][i]*m_pScale[i][i];
-//      if(cur > max) {max = cur;}
-//   }/* end for() */
-//   
-//   m_Alpha = lambda/max;
-//}/* end CalcAlpha() */
-
-/******************************************************************************
-CalcUpgrade()
-
-Compute the upgrade vector using a sequence of matrix and vector 
-multiplication and inversion, as shown on page 20 of the WinPEST Manual.
-
-Adjusted for Box-Cox Transformations ---- weights are incorporated into 
-residuals prior to transformation.
-******************************************************************************/
-//void LevenbergAlgorithm::CalcUpgrade(void)
-//{
-//   int i, n, p;
-//
-//   p = m_NumParams - m_pStats->GetNumHeldParams();
-//   n = m_NumObs - m_pStats->GetNumHeldObs();
-//
-//   //compute (JS)^T=S^T*J^T=S*J^T, where S^T = S, since S is a diag. matrix.
-//   //S is [pXp], J^T is [pXo], and S*J^T is [pXo]
-//   MatMult(m_pScale, m_pJacobT, m_pPbyO1, p, p, n);
-//   MatMult(m_pPbyO1, m_pJacob, m_pPbyP1, p, n, p);
-//   //multiply result by S [pxp], result is [pxp]
-//   MatMult(m_pPbyP1, m_pScale, m_pPbyP2, p, p, p);
-//   //add alpha*S^T*S to the result of previous step
-//   for(i = 0; i < p; i++)
-//   { m_pPbyP2[i][i] += (m_pScale[i][i]*m_pScale[i][i]*m_Alpha); }
-//   //invert the result of the previous step   
-//   MatInv(m_pPbyP2, m_pPbyP1, p);
-//   //multiply iverse by S*J^T, which is presently stored in m_pPbyO1
-//   MatMult(m_pPbyP1, m_pPbyO1, m_pPbyO2, p, p, n);
-//   VectMult(m_pPbyO2, m_pResid, m_pTmpVec, p, n);
-//
-//   //premultiply result by S [pXp] and store in upgrade vector [pX1]
-//   VectMult(m_pScale, m_pTmpVec, m_pUpgrade, p, p);  
-//}/* end CalcUpgrade() */
-
-/******************************************************************************
-CalcGamma()
-
-Gamma is used in the computation of beta, the optimum step size. Formulation 
-of gamma is given on page 21 of the WinPEST Manual.
-******************************************************************************/
-//void LevenbergAlgorithm::CalcGamma(void)
-//{
-//   int p, n;
-//   p = m_NumParams - m_pStats->GetNumHeldParams();
-//   n = m_NumObs - m_pStats->GetNumHeldObs();
-//
-//   //gamma [ox1] = J [oxp] * u [px1]
-//   VectMult(m_pJacobUW, m_pUpgrade, m_pGamma, n, p);
-//}/* end CalcGamma() */
-
-/******************************************************************************
-CalcBeta()
-
-Beta is the optimum step size for the direction specified by the upgrade 
-vector. Formulation of beta is given on page 21 of the WinPEST Manual.
-******************************************************************************/
-//void LevenbergAlgorithm::CalcBeta(void)
-//{
-//   int i, n;
-//   double numer;
-//   double denom;
-//   double wt;
-//
-//   n = m_NumObs - m_pStats->GetNumHeldObs();
-//   numer = 0.00;
-//   denom = 0.00;
-//
-//   for(i = 0; i < n; i++)
-//   {
-//      wt=GetObsWeight(m_pModel->GetObsGroupPtr()->GetObsPtr(i));
-//      numer += (m_pResid[i]*m_pGamma[i]*wt);
-//      denom += (m_pGamma[i]*m_pGamma[i]*wt*wt);
-//   }/* end for() */
-//
-//   m_Beta = (numer/denom);   
-//}/* end CalcBeta() */
-
-/******************************************************************************
-AdjModelParams()
-
-Modify model parameters using beta (step size) and upgrade vector (direction).
-******************************************************************************/
-//void LevenbergAlgorithm::AdjModelParams(void)
-//{
-//   ParameterGroup * pGroup;
-//   ParameterABC * pParam;
-//   double upr, lwr;
-//   double oldVal;
-//   double curVal;
-//   double adjust;
-//   double range;
-//   double maxAdj;
-//   int i;
-//
-//   //must adjust the upgrade vector to account for held parameters
-//   m_pStats->AdjustVector(m_pUpgrade, false);
-//
-//   pGroup = m_pModel->GetParamGroupPtr();
-//   for(i = 0; i < m_NumParams; i++)
-//   {
-//      pParam = pGroup->GetParamPtr(i);
-//      oldVal = pParam->GetEstimatedValueTransformed();
-//      upr = pParam->GetUpperBoundTransformed();
-//      lwr = pParam->GetLowerBoundTransformed();
-//      range = upr - lwr;
-//      maxAdj = range * m_MoveLimit;
-//      /*
-//      The optimal parameter adj. (not considering move limits) is 
-//      defined as: beta * (ugrade vector).
-//      */
-//      adjust = m_Beta * m_pUpgrade[i];
-//
-//      /* 
-//      Check the optimal adjustment against move limits to prevent large 
-//      changes in parameters. We want to prevent large jumps because the 
-//      numerical solution relies on a Taylor Series expansion about the 
-//      current set of parameters. This is a linear approximation and 
-//      will only be valid in the proximity of the current paramter set.
-//      */      
-//      if(fabs(adjust) > maxAdj)
-//      {
-//         if(adjust > 0) {adjust = maxAdj;}
-//         else {adjust = -1.00 * maxAdj;}
-//         m_NumMoveViols++;
-//      } /* end if() */
-//
-//      curVal = oldVal + adjust; 
-//   
-//      //if move exceeds limits, only go half the distance to the limit
-//      if(curVal <= lwr){ curVal = (oldVal+lwr)/2.00; m_NumLwrViols++;}
-//      if(curVal >= upr){ curVal = (oldVal+upr)/2.00; m_NumUprViols++;}
-//
-//      pParam->SetEstimatedValueTransformed(curVal);
-//   }/* end for() */   
-//}/* end AdjModelParams() */
-
-/******************************************************************************
-InsertParamSet()
-
-Insert the most recently evaluated parameter set into the list.
-******************************************************************************/
-//void LevenbergAlgorithm::InsertParamSet(void)
-//{
-//   if(m_bMS == false) return;
-//
-//   ParameterList * pTmp;
-//
-//   if(m_pList == NULL)
-//   {
-//      //allocate space for new list entry
-//      NEW_PRINT("ParameterList", 1);
-//      m_pList = new ParameterList;
-//      MEM_CHECK(m_pList);
-//
-//      NEW_PRINT("double", m_NumParams);
-//      m_pList->p.v = new double[m_NumParams];
-//      MEM_CHECK(m_pList->p.v)
-//
-//      m_pModel->GetParamGroupPtr()->ReadParams(m_pList->p.v);
-//      m_pList->pNxt = NULL;
-//   }/* end if(first entry) */
-//   else
-//   {
-//      for(pTmp = m_pList; pTmp->pNxt != NULL; pTmp = pTmp->pNxt)
-//      {
-//         //no-op, just advancing to end of list
-//      }
-//
-//      //allocate space for new list entry
-//      NEW_PRINT("ParameterList", 1);
-//      pTmp->pNxt = new ParameterList;
-//      MEM_CHECK(pTmp->pNxt);
-//      pTmp = pTmp->pNxt;
-//
-//      NEW_PRINT("double", m_NumParams);
-//      pTmp->p.v = new double[m_NumParams];
-//      MEM_CHECK(pTmp->p.v)
-//
-//      m_pModel->GetParamGroupPtr()->ReadParams(pTmp->p.v);
-//      pTmp->pNxt = NULL;
-//   }/* end else(not first entry) */   
-//}/* end InsertParamSet() */
 
 
 /******************************************************************************
@@ -2099,7 +1299,7 @@ void LevenbergAlgorithm::WriteEndingMetrics(void) {
     // Describe how the analysis resumed, if it was warm started
     if (m_bResumed) {
         // Iteration the analysis resumed from, and the state of its checkpoint
-        metrics += std::format("Warm Start              : Resumed from iteration {} ({})\n", m_ResumedIteration, StatusName(m_ResumedStatus));
+        metrics += std::format("Warm Start              : Resumed from iteration {} ({})\n", m_ResumedIteration, CheckpointStatusName(m_ResumedStatus));
 
         // Model solves needed to finish an interrupted iteration. Solves found in the cache are not counted.
         if (m_ResumedSolves >= 0) {
@@ -2156,33 +1356,3 @@ void LEV_Program(int argc, StringType argv[]) {
     }
 
 } 
-
-/******************************************************************************
-GMLMS_Program()
-
-Create a model and solve using the Levenber-Marquardt algorithm with 
-multi-starts.
-******************************************************************************/
-// Todo: update this function
-//void GMLMS_Program(int argc, StringType argv[])
-//{
-//   NEW_PRINT("Model", 1);
-//   ModelABC * model = new Model;
-//   MEM_CHECK(model);
-//
-//   if(model->GetObjFuncId() == OBJ_FUNC_WSSE) 
-//   { 
-//      NEW_PRINT("LevenbergAlgorithm", 1);
-//      LevenbergAlgorithm * LA = new LevenbergAlgorithm(model, true);
-//      MEM_CHECK(LA);
-//
-//      LA->Calibrate(); 
-//      delete LA;
-//   }
-//   else 
-//   { 
-//      printf("GML-MS algorithm can only be used for regression.\n");
-//   }/* end else() */
-//   
-//   delete model;
-//} /* end GMLMS_Program() */

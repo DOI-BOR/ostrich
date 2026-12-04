@@ -167,7 +167,8 @@
 							class (Algorithm), which reads the user-supplied configuration file and manages the parallel solution of the model. A new algorithm typically implements
 							Optimize(), Calibrate(), WarmStart(), and Destroy(), along with functions to write its starting and ending metrics. Within these functions, the algorithm
 							configures the workers (ConfigureWorkers()), sends sets of parameters to be solved (ManageSingleObjectiveIterations()), and shuts down the workers when the
-							search is complete (TerminateWorkers()). The base class provides access to the parameters (i.e. ParameterGroup), observations (i.e. ObservationGroup), and
+							search is complete (TerminateWorkers()). An algorithm that checkpoints its progress for warm start follows the convention described in
+							<a href="solution/warm_start_developers.html">Warm Start for Developers</a>. The base class provides access to the parameters (i.e. ParameterGroup), observations (i.e. ObservationGroup), and
 							objective function (i.e. ObjectiveFunction), while each model solution is carried out by a worker (i.e. ModelWorker).
 						</p>
 						<p align="justify">

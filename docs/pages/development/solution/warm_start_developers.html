@@ -1,0 +1,278 @@
+<!DOCTYPE HTML>
+<!--
+	Future Imperfect by HTML5 UP
+	html5up.net | @ajlkn
+	Free for personal and commercial use under the CCA 3.0 license (html5up.net/license)
+-->
+<html>
+	<head>
+		<title>OSTRICH - Solution - Warm Start for Developers</title>
+		<meta charset="utf-8" />
+		<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no" />
+		<link rel="stylesheet" href="../../../assets/css/main.css" />
+	</head>
+	<body class="single is-preload">
+
+		<!-- Wrapper -->
+			<div id="wrapper">
+
+				<!-- Header -->
+					<header id="header">
+						<h1 class="bannerheading"><a href="../../../index.html">OSTRICH</a></h1>
+						<nav class="links">
+							<ul>
+								<li><a href="../overview.html">Overview</a></li>
+								<li><a href="../algorithms/algorithms.html">Algorithms</a></li>
+								<li><a href="../setup/setup.html">Setup</a></li>
+								<li>
+									<div class="dropdown">
+										<a href="solution.html"<button class="dropbtn">
+											Solution
+											<i class="fa fa-caret-down"></i></a>
+										</button>
+										<div class="dropdown-content">
+											<a href="running.html">Running OSTRICH</a>
+											<a href="building.html">Building OSTRICH</a>
+										</div>
+									</div>
+								</li>
+								<li><a href="../output/output.html">Output</a></li>
+								<li><a href="../examples/examples.html">Examples</a></li>
+								<li><a href="../../releases.html">Releases</a></li>
+							</ul>
+						</nav>
+						<nav class="main">
+							<ul>
+								<li class="menu">
+									<a class="fa-bars" href="#menu">Menu</a>
+								</li>
+							</ul>
+						</nav>
+					</header>
+
+				<!-- Menu -->
+				<section id="menu">
+
+					<!-- Links -->
+					<section>
+						<ul class="links">
+							<li>
+								<a href="../overview.html">
+									<h3>Overview</h3>
+									<p>The basics of OSTRICH</p>
+								</a>
+							</li>
+							<li>
+								<a href="../algorithms/algorithms.html">
+									<h3>Algorithms</h3>
+									<p>Algorithms available within OSTRICH</p>
+								</a>
+							</li>
+							<li>
+								<a href="../setup/setup.html">
+									<h3>Setup</h3>
+									<p>Organzing an OSTRICH analysis</p>
+								</a>
+							</li>
+							<li>
+								<a href="solution.html">
+									<h3>Solution</h3>
+									<p>Running an OSTRICH analysis</p>
+								</a>
+							</li>
+							<li>
+								<a href="../output/output.html">
+									<h3>Output</h3>
+									<p>Output of an OSTRICH analysis</p>
+								</a>
+							</li>
+							<li>
+								<a href="../examples/examples.html">
+									<h3>Examples</h3>
+									<p>Examples using OSTRICH</p>
+								</a>
+							</li>
+							<li>
+								<a href="../../contributing.html">
+									<h3>Contributing</h3>
+									<p>Contribute to OSTRICH</p>
+								</a>
+							</li>
+						</ul>
+					</section>
+
+				</section>
+
+				<!-- Main -->
+					<div id="main">
+
+						<!-- Post -->
+							<article class="post">
+								<header>
+									<div class="title">
+										<h2><a href="#">Warm Start for Developers</a></h2>
+										<p>Adding checkpoint warm start to an algorithm</p>
+									</div>
+									<div class="meta">
+										<p align="left">Initial Publication:</p>
+										<time class="time" datetime="2026-12-04">December 4, 2026</time>
+										<p align="left">Modified:</p>
+										<time class="time" datetime="2026-12-04">December 4, 2026</time>
+									</div>
+								</header>
+								<h1>Contents</h1>
+								<table class="layouttable">
+									<tr>
+										<th><a href="#sec_checklist"><p class="tocheading">1 Checklist</p></a></th>
+										<th><a href="#sec_state"><p class="tocheading">3.2 Where State Is Kept</p></a></th>
+									</tr>
+									<tr>
+										<th><a href="#sec_flow"><p class="tocheading">2 How It Fits Together</p></a></th>
+										<th><a href="#sec_shared"><p class="tocheading">3.3 Shared Functions</p></a></th>
+									</tr>
+									<tr>
+										<th><a href="#sec_names"><p class="tocheading">3.1 Names</p></a></th>
+										<th><a href="#sec_format"><p class="tocheading">3.4 File Format Rules</p></a></th>
+									</tr>
+								</table>
+								<p align="justify">
+									This page is for developers adding checkpoint warm start to an algorithm. Following the same names and structure in every algorithm means
+									that anyone who knows one implementation can read another. How users resume a run is covered in <a href="warm_start.html">Warm Start</a>.
+									The reference implementations are ParticleSwarm (PSO) and LevenbergAlgorithm (GML).
+								</p>
+								<p align="justify">
+									In the names below, &lt;Abbrev&gt; is the short algorithm name used in the file names (Pso, Gml), and &lt;Unit&gt; is the algorithm's word
+									for one step (Generation, Iteration).
+								</p>
+
+								<h1 id="sec_checklist">1 Checklist</h1>
+								<ol align="justify">
+									<li><b>Define the types.</b> Add <code>&lt;Abbrev&gt;CheckpointStatus</code> (Pending, any algorithm-specific steps, Evaluated, Complete) and
+									<code>&lt;Abbrev&gt;Checkpoint</code>, which holds what one file contains.</li>
+									<li><b>Add the file helpers.</b> The constants <code>kCheckpointStem</code>, <code>kCheckpointExtension</code>, <code>kCheckpointHeader</code> and
+									<code>kCheckpointVersion</code>, and the functions <code>CheckpointPath()</code>, <code>CheckpointStatusName()</code>,
+									<code>CheckpointsExist()</code> and <code>CheckpointFilePattern()</code>.</li>
+									<li><b>Write the writers.</b> <code>WriteCheckpointPending()</code>, one writer per algorithm-specific section,
+									<code>WriteCheckpointEvaluated()</code> and <code>WriteCheckpointComplete()</code>.</li>
+									<li><b>Write the readers.</b> <code>ReadCheckpointFile()</code>, then <code>ReadLatestCheckpoint()</code>, or <code>ReadCheckpoints()</code> if
+									earlier steps are needed (as in GML, which rebuilds every Jacobian).</li>
+									<li><b>Add the tracking members.</b> <code>m_bResumed</code>, <code>m_Resumed&lt;Unit&gt;</code>, <code>m_ResumedStatus</code>,
+									<code>m_ResumedSolves</code>, <code>m_bCheckpointComplete</code> and <code>m_WarmStartNotes</code>.</li>
+									<li><b>Write the start functions.</b> <code>StartAnalysis()</code> starts a new run and writes the first Pending section.
+									<code>RestoreCheckpoint()</code> (or <code>RestoreCheckpoints()</code>) checks the parameters with <code>ParameterNames()</code>, reconciles and
+									reports changed settings, sets the tracking members, and sets up the step to resume from.</li>
+									<li><b>Arrange Optimize().</b> Follow the order in the diagram in <a href="#sec_flow">Section 2</a>.</li>
+									<li><b>Report and document.</b> Add the resume details and notes to <code>WriteEndingMetrics()</code>. Describe the algorithm's file sections,
+									resume behavior and setting changes in a Warm Start section of its page, and add it to the list in <a href="warm_start.html#sec_algorithms">Warm
+									Start</a>.</li>
+								</ol>
+
+								<h1 id="sec_flow">2 How It Fits Together</h1>
+								<p align="justify">
+									The left side shows the order in which <code>Optimize()</code> calls things. The right side shows how one checkpoint file fills up during a
+									step. A warm start resumes after the last complete section of the most recent file.
+								</p>
+								<p align="center">
+									<svg class="ws" width="100%" style="max-width:680px" viewBox="0 0 680 750" role="img" aria-labelledby="wsDevTitle"><title id="wsDevTitle">How warm start fits into Optimize(): check for checkpoint files, restore previous solves on a warm start, configure the workers, restore or start the analysis, then for each step solve, record, and write the evaluated and next pending checkpoints, and finally mark the last checkpoint complete. A checkpoint file holds a header, Pending, optional algorithm sections, Evaluated and Complete sections.</title><style>
+.ws text{font-family:"Source Sans Pro",Helvetica,sans-serif;fill:#003E51}
+.ws .t{font-size:14px;font-weight:600}
+.ws .s{font-size:12px;font-weight:400}
+.ws .c{font-family:"Courier New",monospace;font-size:13px;font-weight:600}
+.ws .box{fill:#DDCBA4;fill-opacity:.35;stroke:#003E51;stroke-width:.75}
+.ws .dec{fill:#007396;fill-opacity:.12;stroke:#007396;stroke-width:1}
+.ws .err{fill:#9A3324;fill-opacity:.1;stroke:#9A3324;stroke-width:1}
+.ws .err+text{fill:#9A3324}
+.ws .new{fill:#C69214;fill-opacity:.2;stroke:#C69214;stroke-width:1}
+.ws .grp{fill:none;stroke:#003E51;stroke-width:.75;stroke-dasharray:4 4}
+.ws .arr{stroke:#003E51;stroke-width:1.25;fill:none}
+</style>
+<defs><marker id="wsArrowD" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M2 1L8 5L2 9" fill="none" stroke="#003E51" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></marker></defs><rect class="box" x="40" y="30" width="360" height="56" rx="6"/><text class="t" x="220.0" y="49.0" text-anchor="middle" dominant-baseline="central">Check for checkpoint files</text><text class="s" x="220.0" y="68.0" text-anchor="middle" dominant-baseline="central">Stop if missing, or left over</text><line class="arr" x1="220" y1="86" x2="220" y2="114" marker-end="url(#wsArrowD)"/><rect class="dec" x="40" y="116" width="360" height="56" rx="6"/><text class="c" x="220.0" y="135.0" text-anchor="middle" dominant-baseline="central">RestorePreviousSolves()</text><text class="s" x="220.0" y="154.0" text-anchor="middle" dominant-baseline="central">Solve counts and cache</text><line class="arr" x1="220" y1="172" x2="220" y2="200" marker-end="url(#wsArrowD)"/><rect class="box" x="40" y="202" width="360" height="44" rx="6"/><text class="c" x="220.0" y="224.0" text-anchor="middle" dominant-baseline="central">ConfigureWorkers()</text><path class="arr" d="M220 246 L220 260 L140 260 L140 274" marker-end="url(#wsArrowD)"/><path class="arr" d="M220 260 L328 260 L328 274" marker-end="url(#wsArrowD)"/><rect class="dec" x="40" y="276" width="200" height="56" rx="6"/><text class="c" x="140.0" y="295.0" text-anchor="middle" dominant-baseline="central">RestoreCheckpoint(s)()</text><text class="s" x="140.0" y="314.0" text-anchor="middle" dominant-baseline="central">Reconcile, note changes</text><rect class="new" x="256" y="276" width="144" height="56" rx="6"/><text class="c" x="328.0" y="295.0" text-anchor="middle" dominant-baseline="central">StartAnalysis()</text><text class="s" x="328.0" y="314.0" text-anchor="middle" dominant-baseline="central">Writes Pending(0)</text><path class="arr" d="M140 332 L140 346 L220 346" /><path class="arr" d="M328 332 L328 346 L220 346" /><line class="arr" x1="220" y1="346" x2="220" y2="390" marker-end="url(#wsArrowD)"/><rect class="grp" x="40" y="362" width="360" height="258" rx="6"/><text class="t" x="56" y="377" dominant-baseline="central">Each step n</text><rect class="box" x="60" y="392" width="320" height="36" rx="6"/><text class="s" x="220.0" y="410.0" text-anchor="middle" dominant-baseline="central">Solve step n</text><line class="arr" x1="220" y1="428" x2="220" y2="444" marker-end="url(#wsArrowD)"/><rect class="box" x="60" y="446" width="320" height="36" rx="6"/><text class="c" x="220.0" y="464.0" text-anchor="middle" dominant-baseline="central">Record, unless IsIterationRecorded(n)</text><line class="arr" x1="220" y1="482" x2="220" y2="498" marker-end="url(#wsArrowD)"/><rect class="box" x="60" y="500" width="320" height="36" rx="6"/><text class="c" x="220.0" y="518.0" text-anchor="middle" dominant-baseline="central">WriteCheckpointEvaluated(n)</text><line class="arr" x1="220" y1="536" x2="220" y2="552" marker-end="url(#wsArrowD)"/><rect class="box" x="60" y="554" width="320" height="36" rx="6"/><text class="c" x="220.0" y="572.0" text-anchor="middle" dominant-baseline="central">WriteCheckpointPending(n + 1)</text><text class="s" x="220" y="606" text-anchor="middle" dominant-baseline="central">&#8635; repeats while the search continues</text><line class="arr" x1="220" y1="620" x2="220" y2="648" marker-end="url(#wsArrowD)"/><rect class="box" x="40" y="650" width="360" height="44" rx="6"/><text class="c" x="220.0" y="672.0" text-anchor="middle" dominant-baseline="central">WriteCheckpointComplete()</text><rect x="440" y="30" width="200" height="370" rx="10" fill="none" stroke="#003E51" stroke-width=".75"/><text class="t" x="540" y="52" text-anchor="middle" dominant-baseline="central">One checkpoint file</text><rect class="box" x="452" y="76" width="176" height="36" rx="6"/><text class="s" x="540.0" y="94.0" text-anchor="middle" dominant-baseline="central">Header, step number</text><rect class="box" x="452" y="124" width="176" height="52" rx="6"/><text class="t" x="540.0" y="141.0" text-anchor="middle" dominant-baseline="central">Pending</text><text class="s" x="540.0" y="160.0" text-anchor="middle" dominant-baseline="central">Before solving</text><rect class="grp" x="452" y="188" width="176" height="52" rx="6"/><text class="t" x="540.0" y="205.0" text-anchor="middle" dominant-baseline="central">Algorithm sections</text><text class="s" x="540.0" y="224.0" text-anchor="middle" dominant-baseline="central">Optional, e.g. Jacobian</text><rect class="box" x="452" y="252" width="176" height="52" rx="6"/><text class="t" x="540.0" y="269.0" text-anchor="middle" dominant-baseline="central">Evaluated</text><text class="s" x="540.0" y="288.0" text-anchor="middle" dominant-baseline="central">After recording</text><rect class="box" x="452" y="316" width="176" height="52" rx="6"/><text class="t" x="540.0" y="333.0" text-anchor="middle" dominant-baseline="central">Complete</text><text class="s" x="540.0" y="352.0" text-anchor="middle" dominant-baseline="central">Final step only</text><rect class="dec" x="40" y="720" width="14" height="14" rx="3"/><text class="s" x="62" y="727" dominant-baseline="central">Warm start only</text><rect class="new" x="190" y="720" width="14" height="14" rx="3"/><text class="s" x="212" y="727" dominant-baseline="central">New run only</text><rect class="box" x="330" y="720" width="14" height="14" rx="3"/><text class="s" x="352" y="727" dominant-baseline="central">Every run</text></svg>
+								</p>
+								<p align="justify">
+									The checks that decide whether the run can start at all (no checkpoint for a warm start, or old checkpoints for a new run) are made before
+									<code>ConfigureWorkers()</code>. The restore function checks the parameters before it writes anything. Either way, a failed warm start leaves
+									the files of the previous run unchanged.
+								</p>
+
+								<h1 id="sec_reference">3 Reference</h1>
+
+								<h2 id="sec_names">3.1 Names</h2>
+								<div class="table-wrapper">
+									<table>
+										<thead>
+											<tr><th>Item</th><th>Name</th><th>Purpose</th></tr>
+										</thead>
+										<tbody>
+											<tr><td>Status enum</td><td>&lt;Abbrev&gt;CheckpointStatus</td><td>How far the step in a file got</td></tr>
+											<tr><td>Checkpoint struct</td><td>&lt;Abbrev&gt;Checkpoint</td><td>Contents of one file, as read</td></tr>
+											<tr><td>File constants</td><td>kCheckpointStem, kCheckpointExtension, kCheckpointHeader, kCheckpointVersion</td><td>File name parts, first keyword, format version</td></tr>
+											<tr><td>File helpers</td><td>CheckpointPath(n), CheckpointStatusName(status)</td><td>Path of a step's file; status name for messages</td></tr>
+											<tr><td>Existence check</td><td>static CheckpointsExist(), static CheckpointFilePattern()</td><td>Whether files exist; file name pattern for messages</td></tr>
+											<tr><td>Writers</td><td>WriteCheckpointPending, WriteCheckpoint&lt;Section&gt;, WriteCheckpointEvaluated, WriteCheckpointComplete</td><td>Create the file, append each section, mark the end of the run</td></tr>
+											<tr><td>Readers</td><td>ReadCheckpointFile, ReadLatestCheckpoint or ReadCheckpoints</td><td>Read one file; read the latest usable file, or every file up to it</td></tr>
+											<tr><td>Start functions</td><td>StartAnalysis, RestoreCheckpoint or RestoreCheckpoints</td><td>Start a new run; resume from the checkpoint(s). Both are called after ConfigureWorkers()</td></tr>
+											<tr><td>Tracking members</td><td>m_bResumed, m_Resumed&lt;Unit&gt;, m_ResumedStatus, m_ResumedSolves, m_bCheckpointComplete, m_WarmStartNotes</td><td>How the run resumed, for the ending metrics; whether the last file is marked complete; reported changes</td></tr>
+										</tbody>
+									</table>
+								</div>
+								<p align="justify">
+									Members used by only one algorithm go after the tracking members, under their own comment, so the shared block is easy to spot.
+								</p>
+
+								<h2 id="sec_state">3.2 Where State Is Kept</h2>
+								<ul align="justify">
+									<li><b>Lasting state goes in members.</b> This is the state that carries from one step to the next and is described by a checkpoint, such as
+									the best solution, the step number, or the particles of a swarm. The start functions set these members directly.</li>
+									<li><b>The loop's working values stay local.</b> Flags that say what the loop does next, and the samples being solved with their objectives,
+									stay inside <code>Optimize()</code>, as in the other algorithms. If the start functions must set them, group them in a private struct named
+									<code>LoopState</code>, which both start functions return and the loop uses directly (as in GML).</li>
+									<li><b>No working values, no LoopState.</b> If the loop has none (as in PSO), the start functions only set members and return nothing.</li>
+								</ul>
+
+								<h2 id="sec_shared">3.3 Shared Functions</h2>
+								<p align="justify">
+									Use these instead of writing new copies:
+								</p>
+								<div class="table-wrapper">
+									<table>
+										<thead>
+											<tr><th>Function</th><th>Location</th><th>Purpose</th></tr>
+										</thead>
+										<tbody>
+											<tr><td>StopWithError(message, code)</td><td>Exception</td><td>Report a problem on the console and in OstErrors0.txt, then stop every process</td></tr>
+											<tr><td>ParameterNames()</td><td>Algorithm</td><td>Parameter names in the order of every parameter vector</td></tr>
+											<tr><td>RestorePreviousSolves()</td><td>Algorithm</td><td>Restore the solve counts and cache from the OstModel files of the previous run</td></tr>
+											<tr><td>IsIterationRecorded(n)</td><td>ReadUtility</td><td>Whether step n is already in OstOutput0.txt</td></tr>
+											<tr><td>NumberedFilePath(), ListNumberedFiles()</td><td>Utility</td><td>Path of a numbered file; the numbered files in the working directory</td></tr>
+											<tr><td>Reading and writing helpers</td><td>ReadUtility, WriteUtility2</td><td>Parse checkpoint lines; write values in round-trip form</td></tr>
+											<tr><td>JacobianRecord, with its readers and writers</td><td>MathClass</td><td>A Jacobian with its samples and objectives, in a readable form any algorithm can use</td></tr>
+										</tbody>
+									</table>
+								</div>
+
+								<h2 id="sec_format">3.4 File Format Rules</h2>
+								<ul align="justify">
+									<li><b>One file per step,</b> named Ost&lt;Abbrev&gt;&lt;Unit&gt;_&lt;n&gt;.txt, starting from 0. Files are never deleted.</li>
+									<li><b>First two lines:</b> <code>Ostrich&lt;Abbrev&gt;Checkpoint &lt;version&gt;</code>, then <code>&lt;Unit&gt; &lt;n&gt;</code>. A file with a
+									different name or version is not read.</li>
+									<li><b>Sections</b> are wrapped in <code>Begin&lt;Section&gt;</code> and <code>End&lt;Section&gt;</code> lines, and a section only counts once its
+									<code>End</code> line is written. The last line of the final step's file is <code>Complete</code>.</li>
+									<li><b>The Pending section</b> holds the settings, the parameter names and bounds, and the state carried into the step, so that a warm start can
+									compare them with the current input file.</li>
+									<li><b>Values</b> are written in their shortest round-trip form, so a restored value is identical to the one that was saved.</li>
+								</ul>
+
+							</article>
+
+					</div>
+			</div>
+
+		<!-- Scripts -->
+			<script src="../../../assets/js/jquery.min.js"></script>
+			<script src="../../../assets/js/browser.min.js"></script>
+			<script src="../../../assets/js/breakpoints.min.js"></script>
+			<script src="../../../assets/js/util.js"></script>
+			<script src="../../../assets/js/main.js"></script>
+
+	</body>
+</html>
