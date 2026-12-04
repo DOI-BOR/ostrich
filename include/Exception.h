@@ -42,6 +42,8 @@ Version History
 
 #include "MyHeaderInc.h"
 
+#include <string>
+
 //forward class declarations
 class ModelABC;
 class AlgorithmABC;
@@ -116,6 +118,7 @@ void FileOpenFailure(IroncladString routine, IroncladString file);
 void EndOfFileFailure(IroncladString routine, IroncladString file);
 void MissingTokenFailure(IroncladString token, IroncladString file);
 void ExitProgram(int code);
+void StopWithError(const std::string& message, ErrorCodeType code); // Reports a message on the console and in the error log, then stops the program
 
 void RegisterModelPtr(ModelABC * pModel);
 void RegisterAlgPtr(AlgorithmABC * pAlg);

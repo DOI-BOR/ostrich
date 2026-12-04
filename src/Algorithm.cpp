@@ -1762,6 +1762,20 @@ std::vector<int> Algorithm::RestorePreviousSolves() {
 
 
 /**************************************************************************************************************************************************************
+ParameterNames()
+
+Returns the names of the parameters, in the order used by every parameter vector. Checkpoint files record these names so that a warm start can confirm that
+the parameters have not changed.
+**************************************************************************************************************************************************************/
+std::vector<std::string> Algorithm::ParameterNames() {
+    std::vector<std::string> names;
+    for (int entryParameter = 0; entryParameter < m_pParamGroup->GetNumParams(); entryParameter++) {
+        names.emplace_back(m_pParamGroup->GetParamPtr(entryParameter)->GetName());
+    }
+    return names;
+}
+
+/**************************************************************************************************************************************************************
 CalculateConvergence()
 
 Compares the population to the current best value in a standard manner across all algorithm implementations. 

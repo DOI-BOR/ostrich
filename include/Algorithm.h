@@ -112,6 +112,7 @@ public:
     std::vector<int> AdjustSecondaryCounts(const std::vector<std::vector<std::vector<double>>>& previousSolves); // Returns a vector for the solves per worker
     void UpdateCache(const std::vector<std::vector<std::vector<double>>>& previousSolves);                    // Updates solve cache information to prevent additional solves
     std::vector<int> RestorePreviousSolves();                                                                 // Restores the solve counts and cache from the OstModel files of a previous run
+    std::vector<std::string> ParameterNames();                                                                // Parameter names, in the order of every vector
 
     // Shared math functions across algorithm implmentations
     double CalculateConvergence(double median);                                     // Provides a standard function for calculating population convergence

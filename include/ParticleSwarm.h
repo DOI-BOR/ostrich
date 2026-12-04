@@ -43,19 +43,19 @@ file of the final generation when the analysis ends. A warm start resumes from t
 **************************************************************************************************************************************************************/
 
 // Progress of the generation held in a checkpoint file, given by the last complete section of the file
-enum class SwarmCheckpointStatus {
+enum class PsoCheckpointStatus {
     Pending,                                                                     // Positions written, generation not yet fully evaluated
     Evaluated,                                                                   // Generation evaluated and recorded
     Complete                                                                     // Analysis finished after this generation
 };
 
 // State of the swarm read from a checkpoint file, used to restore the swarm when warm starting
-struct SwarmCheckpoint {
+struct PsoCheckpoint {
     // Identification of the checkpoint
     std::filesystem::path file;                                                  // Checkpoint file the state was read from
     int version = 0;                                                             // Checkpoint format version
     int generation = 0;                                                          // Generation the positions belong to
-    SwarmCheckpointStatus status = SwarmCheckpointStatus::Pending;               // Most recent complete section within the file
+    PsoCheckpointStatus status = PsoCheckpointStatus::Pending;               // Most recent complete section within the file
 
     // Settings of the analysis when the checkpoint was written, compared with the input file when warm starting
     int swarmSize = 0;                                                           // Number of particles
@@ -98,6 +98,8 @@ class ParticleSwarm : public Algorithm {
         void Destroy();
 
         // Warm start functions
+        static bool CheckpointsExist();                                          // true if checkpoint files are in the working directory
+        static std::string CheckpointFilePattern();                              // Pattern of the checkpoint file names, for messages
         bool RestoreCompletedAnalysis();                                         // Loads the best solution if warm starting from a completed analysis (PSO-GML hybrid)
 
         // Define sampling functions used by the PSO algorithm
@@ -150,7 +152,7 @@ class ParticleSwarm : public Algorithm {
         // Warm start tracking variables
         bool m_bResumed = false;                                             // true: the analysis resumed from a checkpoint
         int m_ResumedGeneration = -1;                                        // Generation of the checkpoint the analysis resumed from
-        SwarmCheckpointStatus m_ResumedStatus = SwarmCheckpointStatus::Pending; // Status of the checkpoint the analysis resumed from
+        PsoCheckpointStatus m_ResumedStatus = PsoCheckpointStatus::Pending;  // Status of the checkpoint the analysis resumed from
         int m_ResumedSolves = -1;                                            // Model solves needed to finish a pending generation (-1: none pending)
         bool m_bCheckpointComplete = false;                                  // true: the latest checkpoint has been marked complete
         std::vector<std::string> m_WarmStartNotes;                           // Differences between the checkpoint and the current setup
@@ -160,13 +162,17 @@ class ParticleSwarm : public Algorithm {
         void ConstrainToBounds(int particleIndex);                           // Function to constrain a particle to stay within parameter bounds, preserving direction of movement
         void EvaluateGeneration(int generation, bool writeRecord);           // Function to evaluate the swarm positions, revise the bests, and record the generation
 
+        // Start functions
+        void StartAnalysis();                                                // Starts a new analysis with the initial swarm
+        void RestoreCheckpoint(PsoCheckpoint checkpoint);                    // Restores the swarm from a checkpoint, reconciling changes to the setup
+
         // Checkpoint functions. File names, formatting and parsing use the shared functions in Utility, WriteUtility2 and ReadUtility.
         void WriteCheckpointPending(int generation);                         // Creates the checkpoint file of a generation with its pending state
         void WriteCheckpointEvaluated(int generation);                       // Appends the evaluated state of a generation to its checkpoint file
         void WriteCheckpointComplete(int generation);                        // Marks the checkpoint file of a generation as the end of the analysis
-        static std::optional<SwarmCheckpoint> ReadCheckpointFile(const std::filesystem::path& file); // Reads one checkpoint file
-        static std::optional<SwarmCheckpoint> ReadLatestCheckpoint();        // Reads the most recent usable checkpoint file
-        void RestoreCheckpoint(SwarmCheckpoint checkpoint);                  // Restores the swarm from a checkpoint, reconciling changes to the setup
+        static std::optional<PsoCheckpoint> ReadCheckpointFile(const std::filesystem::path& file); // Reads one checkpoint file
+        static std::optional<PsoCheckpoint> ReadLatestCheckpoint();          // Reads the most recent usable checkpoint file
+
 
 };
 

@@ -42,12 +42,25 @@ constexpr double kInfinity = std::numeric_limits<double>::infinity();          /
 constexpr int kCheckpointVersion = 1;                                             // Version of the checkpoint file format, checked when reading
 constexpr std::string_view kCheckpointStem = "OstPsoGeneration_";                 // Stem of the checkpoint file names
 constexpr std::string_view kCheckpointExtension = ".txt";                        // Extension of the checkpoint file names
-constexpr std::string_view kCheckpointHeader = "OstrichParticleSwarmCheckpoint"; // First keyword of every checkpoint file
+constexpr std::string_view kCheckpointHeader = "OstrichPsoCheckpoint";           // First keyword of every checkpoint file
 constexpr std::string_view kOutputFile = "OstOutput0.txt";                   // Output file of the primary worker
 
 // Path of the checkpoint file of a generation
 std::filesystem::path CheckpointPath(int generation) {
     return NumberedFilePath(kCheckpointStem, generation, kCheckpointExtension);
+}
+
+/**************************************************************************************************************************************************************
+CheckpointStatusName()
+
+Returns the name of a checkpoint status, as reported to the user.
+**************************************************************************************************************************************************************/
+std::string_view CheckpointStatusName(PsoCheckpointStatus status) {
+    switch (status) {
+        case PsoCheckpointStatus::Pending: return "pending";
+        case PsoCheckpointStatus::Evaluated: return "evaluated";
+        default: return "complete";
+    }
 }
 
 } // namespace
@@ -586,7 +599,7 @@ ReadPendingValue()
 
 Reads a settings or swarm state line of the pending section into the checkpoint. Returns false if the keyword is unknown or the value is malformed.
 **************************************************************************************************************************************************************/
-bool ReadPendingValue(const std::string& key, std::span<const std::string> values, SwarmCheckpoint& checkpoint) {
+bool ReadPendingValue(const std::string& key, std::span<const std::string> values, PsoCheckpoint& checkpoint) {
 
     // Parameter names are kept as text
     if (key == "Parameters") {
@@ -665,7 +678,7 @@ holds is inconsistent.
 An evaluated section is only used if it is complete, so a file that was interrupted while its evaluated section was being written is read as pending. If a
 generation was evaluated again after such an interruption, the last complete evaluated section is used.
 **************************************************************************************************************************************************************/
-std::optional<SwarmCheckpoint> ParticleSwarm::ReadCheckpointFile(const std::filesystem::path& path) {
+std::optional<PsoCheckpoint> ParticleSwarm::ReadCheckpointFile(const std::filesystem::path& path) {
 
     // Open the file
     std::ifstream file(path);
@@ -685,7 +698,7 @@ std::optional<SwarmCheckpoint> ParticleSwarm::ReadCheckpointFile(const std::file
     };
 
     // The checkpoint being read, which remembers where it came from
-    SwarmCheckpoint checkpoint;
+    PsoCheckpoint checkpoint;
     checkpoint.file = path;
 
     // State of the reader
@@ -789,7 +802,7 @@ std::optional<SwarmCheckpoint> ParticleSwarm::ReadCheckpointFile(const std::file
 
     // Apply the last complete evaluated section, which replaces the pending convergence value and bests
     if (evaluated) {
-        checkpoint.status = complete ? SwarmCheckpointStatus::Complete : SwarmCheckpointStatus::Evaluated;
+        checkpoint.status = complete ? PsoCheckpointStatus::Complete : PsoCheckpointStatus::Evaluated;
 
         // Results of the evaluation replace the values carried from the previous generation
         checkpoint.curStop = evaluated->curStop;
@@ -816,7 +829,7 @@ std::optional<SwarmCheckpoint> ParticleSwarm::ReadCheckpointFile(const std::file
     const bool personalBestsConsistent =
         (checkpoint.personalBestPositions.empty() ||
          (checkpoint.personalBestPositions.size() == swarmSize && std::ranges::all_of(checkpoint.personalBestPositions, sized))) &&
-        (checkpoint.status == SwarmCheckpointStatus::Pending || !checkpoint.personalBestPositions.empty());
+        (checkpoint.status == PsoCheckpointStatus::Pending || !checkpoint.personalBestPositions.empty());
 
     // Reject an inconsistent swarm
     if (!vectorsConsistent || !personalBestsConsistent) { return std::nullopt; }
@@ -826,12 +839,30 @@ std::optional<SwarmCheckpoint> ParticleSwarm::ReadCheckpointFile(const std::file
 }
 
 /**************************************************************************************************************************************************************
+CheckpointsExist()
+
+Returns true if checkpoint files of a particle swarm analysis are in the working directory.
+**************************************************************************************************************************************************************/
+bool ParticleSwarm::CheckpointsExist() {
+    return !ListNumberedFiles(kCheckpointStem, kCheckpointExtension).empty();
+}
+
+/**************************************************************************************************************************************************************
+CheckpointFilePattern()
+
+Returns the pattern of the checkpoint file names, OstPsoGeneration_<generation>.txt, for messages to the user.
+**************************************************************************************************************************************************************/
+std::string ParticleSwarm::CheckpointFilePattern() {
+    return std::format("{}<generation>{}", kCheckpointStem, kCheckpointExtension);
+}
+
+/**************************************************************************************************************************************************************
 ReadLatestCheckpoint()
 
 Reads the checkpoint of the most recent generation. If that file is incomplete or unreadable, for example because the analysis was interrupted while it was
 being written, the checkpoint of the previous generation is used instead. Returns nothing if no usable checkpoint is found.
 **************************************************************************************************************************************************************/
-std::optional<SwarmCheckpoint> ParticleSwarm::ReadLatestCheckpoint() {
+std::optional<PsoCheckpoint> ParticleSwarm::ReadLatestCheckpoint() {
 
     // Find the checkpoint files and order them from the most recent generation
     std::vector<std::pair<int, std::filesystem::path>> files = ListNumberedFiles(kCheckpointStem, kCheckpointExtension);
@@ -839,7 +870,7 @@ std::optional<SwarmCheckpoint> ParticleSwarm::ReadLatestCheckpoint() {
 
     // Use the most recent file that can be read and agrees with its file name
     for (const auto& [generation, path] : files) {
-        std::optional<SwarmCheckpoint> checkpoint = ReadCheckpointFile(path);
+        std::optional<PsoCheckpoint> checkpoint = ReadCheckpointFile(path);
         if (checkpoint && checkpoint->generation == generation) {
             return checkpoint;
         }
@@ -850,6 +881,39 @@ std::optional<SwarmCheckpoint> ParticleSwarm::ReadLatestCheckpoint() {
 
     // No usable checkpoint was found
     return std::nullopt;
+}
+
+/**************************************************************************************************************************************************************
+StartAnalysis()
+
+Starts a new analysis. The initial swarm is created, with the initial parameter values as the first particle, zero velocities and no personal bests, and is
+checkpointed as the pending state of generation 0. The swarm is evaluated by Optimize().
+**************************************************************************************************************************************************************/
+void ParticleSwarm::StartAnalysis() {
+
+    const int numberOfParameters = m_pParamGroup->GetNumParams();
+
+    // Write the information to the primary log file
+    WriteSetup2("ParticleSwarm", m_ExecCmd, m_pObjFunc->GetObjFuncStr(), m_pParamGroup->GetNumParams(), m_pParamGroup->GetNumTiedParams());
+    WriteStartingMetrics();
+
+    // Generate the remaining swarm positions
+    m_Positions = CreateInitialSwarm(m_SwarmSize - 1);
+
+    // Initialize the current parameter values as the first particle
+    std::vector<double> initialConditions;
+    for (int entryParameter = 0; entryParameter < numberOfParameters; entryParameter++) {
+        initialConditions.push_back(m_pParamGroup->GetParamPtr(entryParameter)->GetInitialValueTransformed());
+    }
+    m_Positions.insert(m_Positions.begin(), initialConditions);
+
+    // Initial velocities are zero, and there are no personal bests until the initial swarm is evaluated
+    m_Velocities = std::vector<std::vector<double>>(m_SwarmSize, std::vector<double>(numberOfParameters, 0.00));
+    m_PersonalBestPositions.clear();
+    m_PersonalBestObjectives.clear();
+
+    // Checkpoint the initial swarm as generation 0
+    WriteCheckpointPending(0);
 }
 
 /**************************************************************************************************************************************************************
@@ -864,7 +928,7 @@ reconciled and reported:
 - If the parameter bounds changed, positions are moved inside the new bounds. A personal best that had to be moved is no longer a solved point, so its
   objective is reset, and the global best is recalculated from the personal bests if it fell outside the new bounds.
 **************************************************************************************************************************************************************/
-void ParticleSwarm::RestoreCheckpoint(SwarmCheckpoint checkpoint) {
+void ParticleSwarm::RestoreCheckpoint(PsoCheckpoint checkpoint) {
 
     const int numberOfParameters = m_pParamGroup->GetNumParams();
 
@@ -874,25 +938,15 @@ void ParticleSwarm::RestoreCheckpoint(SwarmCheckpoint checkpoint) {
         m_WarmStartNotes.push_back(std::move(text));
     };
 
+    std::cout << std::format("Warm start: resuming from {} ({})", checkpoint.file.filename().string(), CheckpointStatusName(checkpoint.status)) << std::endl;
+
     //---------------------------------------------------------------------------------------------------------------------------------------------------------
     // Parameters
     //---------------------------------------------------------------------------------------------------------------------------------------------------------
-    // Gather the current parameter names, in the order used by the particle vectors
-    std::vector<std::string> names;
-    for (int entryParameter = 0; entryParameter < numberOfParameters; entryParameter++) {
-        names.emplace_back(m_pParamGroup->GetParamPtr(entryParameter)->GetName());
-    }
-
     // The parameters must be the same, in the same order, for the particle vectors to have the same meaning
-    if (checkpoint.parameterNames != names) {
-        // Report the mismatch on the console and in the error log, then stop the analysis
-        const std::string message = std::format("The parameters in {} do not match the parameters in the input file. "
-                                                "Warm start requires the same parameters, in the same order, as the previous analysis.",
-                                                checkpoint.file.filename().string());
-        // Show the message on the console and record it in the error log (OstErrors0.txt)
-        std::cout << message << std::endl;
-        LogError(ERR_MISMATCH, message.c_str());
-        ExitProgram(1);
+    if (checkpoint.parameterNames != ParameterNames()) {
+        StopWithError(std::format("The parameters in {} do not match the parameters in the input file. Warm start requires the same parameters, in the "
+                                  "same order, as the previous analysis.", checkpoint.file.filename().string()), ERR_MISMATCH);
     }
 
     //---------------------------------------------------------------------------------------------------------------------------------------------------------
@@ -1027,7 +1081,7 @@ void ParticleSwarm::RestoreCheckpoint(SwarmCheckpoint checkpoint) {
             upperBounds[entryParameter] != checkpoint.upperBounds[entryParameter]) {
             // Remember that the swarm must be moved inside the new bounds, and report the change
             boundsChanged = true;
-            note(std::format("Bounds of {} changed from [{}, {}] to [{}, {}]", names[entryParameter],
+            note(std::format("Bounds of {} changed from [{}, {}] to [{}, {}]", checkpoint.parameterNames[entryParameter],
                              checkpoint.lowerBounds[entryParameter], checkpoint.upperBounds[entryParameter],
                              lowerBounds[entryParameter], upperBounds[entryParameter]));
         }
@@ -1083,7 +1137,7 @@ void ParticleSwarm::RestoreCheckpoint(SwarmCheckpoint checkpoint) {
     m_bResumed = true;
     m_ResumedGeneration = checkpoint.generation;
     m_ResumedStatus = checkpoint.status;
-    m_bCheckpointComplete = (checkpoint.status == SwarmCheckpointStatus::Complete);
+    m_bCheckpointComplete = (checkpoint.status == PsoCheckpointStatus::Complete);
 }
 
 /**************************************************************************************************************************************************************
@@ -1099,18 +1153,14 @@ bool ParticleSwarm::RestoreCompletedAnalysis() {
     if (!m_bWarmStart) { return false; }
 
     // The most recent checkpoint must mark a completed analysis with a best solution
-    const std::optional<SwarmCheckpoint> checkpoint = ReadLatestCheckpoint();
-    if (!checkpoint || checkpoint->status != SwarmCheckpointStatus::Complete || checkpoint->bestAlternative.empty()) { return false; }
+    const std::optional<PsoCheckpoint> checkpoint = ReadLatestCheckpoint();
+    if (!checkpoint || checkpoint->status != PsoCheckpointStatus::Complete || checkpoint->bestAlternative.empty()) { return false; }
 
     // The analysis must also be finished under the current settings, using the same test as the solution loop in Optimize()
     if (m_NumGenerationsMaximum > checkpoint->generation && checkpoint->curStop >= m_StopVal) { return false; }
 
     // The parameters must match the current setup. If they do not, the particle swarm phase reports the mismatch when it resumes.
-    const int numberOfParameters = m_pParamGroup->GetNumParams();
-    if (static_cast<int>(checkpoint->parameterNames.size()) != numberOfParameters) { return false; }
-    for (int entryParameter = 0; entryParameter < numberOfParameters; entryParameter++) {
-        if (checkpoint->parameterNames[entryParameter] != m_pParamGroup->GetParamPtr(entryParameter)->GetName()) { return false; }
-    }
+    if (checkpoint->parameterNames != ParameterNames()) { return false; }
 
     // Load the result of the completed analysis
     m_Generation = checkpoint->generation;
@@ -1175,16 +1225,14 @@ Optimize()
 
 Minimize the objective function using PSO.
 
-The swarm is checkpointed every generation. When warm starting, the swarm is restored from the most recent checkpoint, the previous model solves are loaded
-into the cache, and a generation that was interrupted before it was fully evaluated is completed before the solution loop resumes. The cache is only checked
+The swarm is checkpointed every generation. When warm starting, the previous model solves are loaded into the cache, the swarm is restored from the most
+recent checkpoint, and a generation that was interrupted before it was fully evaluated is completed before the solution loop resumes. The cache is only checked
 if caching is enabled in the input file; otherwise the interrupted generation is solved again in full.
 
 Checkpoint files are never deleted. A new analysis (without warm start) stops with an error if checkpoint files from a previous analysis are present, so that
 they are neither overwritten nor mistaken for checkpoints of the new analysis.
 **************************************************************************************************************************************************************/
 void ParticleSwarm::Optimize() {
-
-    const int numberOfParameters = m_pParamGroup->GetNumParams();
 
     // Get MPI information
     int numberOfMpiProcesses;
@@ -1193,77 +1241,50 @@ void ParticleSwarm::Optimize() {
     // Fill the solve counter with zeros
     std::vector<int> solveCounts(numberOfMpiProcesses, 0);
 
+    // Perform initial warm start recovery, if needed
+    std::optional<PsoCheckpoint> checkpoint;
+
     if (m_bWarmStart) {
         // Find the most recent checkpoint of the previous analysis. Warm start cannot continue without one.
-        std::optional<SwarmCheckpoint> checkpoint = ReadLatestCheckpoint();
+        checkpoint = ReadLatestCheckpoint();
         if (!checkpoint) {
-            // Report the missing checkpoint on the console and in the error log, then stop the analysis
-            const std::string message = std::format("Warm start requested, but no particle swarm checkpoint ({}<generation>{}) was found in {}. "
-                                                    "Warm start requires a previous analysis run with checkpointing.",
-                                                    kCheckpointStem, kCheckpointExtension, std::filesystem::current_path().string());
-            // Show the message on the console and record it in the error log (OstErrors0.txt)
-            std::cout << message << std::endl;
-            LogError(ERR_FILE_IO, message.c_str());
-            ExitProgram(1);
+            StopWithError(std::format("Warm start requested, but no particle swarm checkpoint ({}) was found in {}. Warm start requires a previous analysis "
+                                      "run with checkpointing.", CheckpointFilePattern(), std::filesystem::current_path().string()), ERR_FILE_IO);
         }
-
-        // Restore the swarm, reconciling any changes to the input file
-        std::cout << std::format("Warm start: resuming from {}", checkpoint->file.filename().string()) << std::endl;
-        RestoreCheckpoint(*checkpoint);
 
         // Recover the previous model solves, so that the solve counters continue and the solves are in the cache
         solveCounts = RestorePreviousSolves();
 
-    } else if (!ListNumberedFiles(kCheckpointStem, kCheckpointExtension).empty()) {
+    } else if (CheckpointsExist()) {
         // A new analysis would overwrite the checkpoints of a previous analysis, and any it did not overwrite could later be mistaken for this one.
         // Checkpoint files are never deleted or overwritten by a new analysis, so stop before anything is written and let the user decide.
-        const std::string message = std::format("Checkpoint files from a previous particle swarm analysis ({}<generation>{}) were found in {}. "
-                                                "To resume that analysis, set OstrichWarmStart to yes. To start a new analysis, move or delete these files first.",
-                                                kCheckpointStem, kCheckpointExtension, std::filesystem::current_path().string());
-
-        // Show the message on the console and record it in the error log (OstErrors0.txt), then stop the analysis
-        std::cout << message << std::endl;
-        LogError(ERR_FILE_IO, message.c_str());
-        ExitProgram(1);
+        StopWithError(std::format("Checkpoint files from a previous particle swarm analysis ({}) were found in {}. To resume that analysis, set "
+                                  "OstrichWarmStart to yes. To start a new analysis, move or delete these files first.",
+                                  CheckpointFilePattern(), std::filesystem::current_path().string()), ERR_FILE_IO);
     }
 
     // Initialize the workers
     ConfigureWorkers(solveCounts);
 
-    if (!m_bWarmStart) {
-        // Start a clean analysis
-        // Write the information to the primary log file
-        WriteSetup2("ParticleSwarm", m_ExecCmd, m_pObjFunc->GetObjFuncStr(), m_pParamGroup->GetNumParams(), m_pParamGroup->GetNumTiedParams());
-        WriteStartingMetrics();
+    if (m_bWarmStart) {
+        // Restore the swarm from the checkpoint, reconciling any changes to the input file
+        RestoreCheckpoint(std::move(*checkpoint));
 
-        // Generate the remaining swarm positions
-        m_Positions = CreateInitialSwarm(m_SwarmSize - 1);
+        // Complete a generation that was interrupted. Positions solved before the interruption are found in the cache if caching is enabled.
+        if (m_ResumedStatus == PsoCheckpointStatus::Pending) {
+            const int solvesBefore = m_NumSolves;
+            EvaluateGeneration(m_ResumedGeneration, !IsIterationRecorded(m_ResumedGeneration));
 
-        // Initialize the current parameter values as the first particle
-        std::vector<double> initialConditions;
-        for (int entryParameter = 0; entryParameter < numberOfParameters; entryParameter++) {
-            initialConditions.push_back(m_pParamGroup->GetParamPtr(entryParameter)->GetInitialValueTransformed());
+            // Count the solves needed to complete the generation, for the ending metrics, then mark the generation as evaluated
+            m_ResumedSolves = m_NumSolves - solvesBefore;
+            WriteCheckpointEvaluated(m_ResumedGeneration);
         }
-        m_Positions.insert(m_Positions.begin(), initialConditions);
 
-        // Initial velocities are zero, and there are no personal bests until the initial swarm is evaluated
-        m_Velocities = std::vector<std::vector<double>>(m_SwarmSize, std::vector<double>(numberOfParameters, 0.00));
-        m_PersonalBestPositions.clear();
-        m_PersonalBestObjectives.clear();
-
-        // Checkpoint, evaluate and record the initial swarm as generation 0
-        WriteCheckpointPending(0);
+    } else {
+        // Start a new analysis, then evaluate and record the initial swarm as generation 0
+        StartAnalysis();
         EvaluateGeneration(0, true);
         WriteCheckpointEvaluated(0);
-
-    } else if (m_ResumedStatus == SwarmCheckpointStatus::Pending) {
-        // Complete the generation that was interrupted. Positions solved before the interruption are found in the cache if caching is enabled.
-        const int solvesBefore = m_NumSolves;
-        EvaluateGeneration(m_ResumedGeneration, !IsIterationRecorded(m_ResumedGeneration));
-
-        // Count the solves needed to complete the generation, for the ending metrics, then mark the generation as evaluated
-        m_ResumedSolves = m_NumSolves - solvesBefore;
-        WriteCheckpointEvaluated(m_ResumedGeneration);
     }
 
     // Enter the solution loop. A resumed analysis that was evaluated or complete continues directly from here.
@@ -1358,17 +1379,9 @@ void ParticleSwarm::WriteEndingMetrics() {
 
     // Describe how the analysis resumed, if it was warm started
     if (m_bResumed) {
-        // Names of the checkpoint states, as reported to the user
-        constexpr auto statusName = [](SwarmCheckpointStatus status) {
-            switch (status) {
-                case SwarmCheckpointStatus::Pending: return "pending";
-                case SwarmCheckpointStatus::Evaluated: return "evaluated";
-                default: return "complete";
-            }
-        };
-
         // Generation the analysis resumed from, and the state of its checkpoint
-        std::string text = std::format("Warm Start              : Resumed from generation {} ({})\n", m_ResumedGeneration, statusName(m_ResumedStatus));
+        std::string text = std::format("Warm Start              : Resumed from generation {} ({})\n", m_ResumedGeneration,
+                                       CheckpointStatusName(m_ResumedStatus));
 
         // Model solves needed to complete an interrupted generation. Fewer than the swarm size means solves were found in the cache.
         if (m_ResumedSolves >= 0) {
@@ -1396,42 +1409,6 @@ void ParticleSwarm::WriteEndingMetrics() {
     // Close the log file
     std::fclose(pFile);
 }
-
-
-/**************************************************************************************************************************************************************
-Calibrate()
-
-Solve the Least-Squares minimization problem using PSO.
-**************************************************************************************************************************************************************/
-/*void ParticleSwarm::Calibrate(void) {
-   int id;
-   char fileName[DEF_STR_SZ];
-   FILE * pFile;
-
-   NEW_PRINT("StatsClass", 1);
-   m_pStats = new StatsClass(m_pModel);
-   MEM_CHECK(m_pStats);
-   RegisterStatsPtr(m_pStats);
-
-   Optimize();
-
-   MPI_Comm_rank(MPI_COMM_WORLD, &id);
-
-   //compute statistics (variance and covariance)
-   m_pStats->CalcStats();
-
-   if(id == 0) {
-      sprintf(fileName, "OstOutput%d.txt", id);
-
-      //write statistics of best parameter set to output file
-      pFile = fopen(fileName, "a");
-      m_pStats->WriteStats(pFile);
-      fclose(pFile);
-
-      //write statistics of best parameter set to output file
-      m_pStats->WriteStats(stdout);
-   }
-}*/
 
 /**************************************************************************************************************************************************************
 PSO_Program()
@@ -1495,8 +1472,14 @@ PSO_LEVMAR_Program()
 Calibrate the model using the PSO-Levenberg-Marquardt hybrid. The PSO algorithm is used to locate the region of the best solution, which is then used as the
 starting point of the Levenberg-Marquardt algorithm.
 
-When warm starting, the PSO phase resumes from its most recent checkpoint. If the PSO phase had already finished, it is skipped and the Levenberg-Marquardt
-phase starts from the best PSO solution. The Levenberg-Marquardt phase does not support warm start and always starts from the beginning.
+When warm starting, the PSO phase resumes from its most recent checkpoint. If the PSO phase had already finished, it is skipped, and the Levenberg-Marquardt
+phase resumes from its own checkpoints, or starts from the best PSO solution if it had not started. A Levenberg-Marquardt phase that follows a PSO phase run
+(or resumed) in this analysis always starts from the beginning.
+
+Checkpoints of the Levenberg-Marquardt phase are checked before the PSO phase runs, so that a problem with them is reported before the PSO phase is solved:
+- Without warm start, checkpoints of either phase from a previous analysis stop the analysis with an error.
+- With warm start, Levenberg-Marquardt checkpoints stop the analysis with an error if the PSO phase is not finished, since the PSO phase would be continued
+  and the Levenberg-Marquardt phase would then start again from its new best solution.
 **************************************************************************************************************************************************************/
 void PSO_LEVMAR_Program([[maybe_unused]] int argC, [[maybe_unused]] StringType argV[]) {
 
@@ -1509,14 +1492,37 @@ void PSO_LEVMAR_Program([[maybe_unused]] int argC, [[maybe_unused]] StringType a
        // This is the primary worker. Setup the particle swarm algorithm.
        ParticleSwarm *PSO = new ParticleSwarm();
 
+       // A new analysis must not find checkpoints of the Levenberg-Marquardt phase from a previous analysis. Checking here, rather than when that phase
+       // starts, reports the problem before the PSO phase is solved. StopWithError() aborts every MPI process, so the secondary workers do not wait.
+       const bool lmCheckpointsExist = LevenbergAlgorithm::CheckpointsExist();
+       if (!PSO->m_bWarmStart && lmCheckpointsExist) {
+           StopWithError(std::format("Checkpoint files from a previous Levenberg-Marquardt analysis ({}) were found in {}. To resume that analysis, set "
+                                     "OstrichWarmStart to yes. To start a new analysis, move or delete these files first.",
+                                     LevenbergAlgorithm::CheckpointFilePattern(), std::filesystem::current_path().string()), ERR_FILE_IO);
+       }
+
        // When warm starting after the particle swarm phase finished, skip that phase and start the Levenberg-Marquardt phase from its best solution.
        // Every rank must know, since the secondary workers otherwise wait to serve the particle swarm phase.
        const bool psoComplete = PSO->RestoreCompletedAnalysis();
+
+       // Levenberg-Marquardt checkpoints can only be resumed after a finished PSO phase. Otherwise the PSO phase continues, and the Levenberg-Marquardt
+       // phase would then start again, which the checkpoints would prevent. This is checked before the decision is shared, as above.
+       if (PSO->m_bWarmStart && !psoComplete && lmCheckpointsExist) {
+           StopWithError(std::format("Checkpoint files from a previous Levenberg-Marquardt phase ({}) were found in {}, but the particle swarm phase is "
+                                     "not finished under the current settings and will be continued, so the Levenberg-Marquardt phase must start again. "
+                                     "Move or delete these files to continue the analysis.",
+                                     LevenbergAlgorithm::CheckpointFilePattern(), std::filesystem::current_path().string()), ERR_FILE_IO);
+       }
+
        PSO->BroadcastToWorkers(psoComplete);
 
        if (psoComplete) {
            // The best PSO solution was loaded by RestoreCompletedAnalysis(). The PSO output files were already preserved when the phase finished.
-           std::cout << "Warm start: the particle swarm phase is complete. Starting the Levenberg-Marquardt phase from its best solution." << std::endl;
+           if (lmCheckpointsExist) {
+               std::cout << "Warm start: the particle swarm phase is complete. Resuming the Levenberg-Marquardt phase from its checkpoints." << std::endl;
+           } else {
+               std::cout << "Warm start: the particle swarm phase is complete. Starting the Levenberg-Marquardt phase from its best solution." << std::endl;
+           }
 
        } else {
            // Solve the first phase. When warm starting, this resumes from the most recent PSO checkpoint.
@@ -1538,17 +1544,17 @@ void PSO_LEVMAR_Program([[maybe_unused]] int argC, [[maybe_unused]] StringType a
            }
        }
 
-       // Create the Levenberg-Marquardt algorithm and start it from the best PSO solution. Warm start is only supported for the particle swarm phase, so
-       // the Levenberg-Marquardt phase always starts from the beginning.
+       // Create the Levenberg-Marquardt algorithm
        LevenbergAlgorithm *LM = new LevenbergAlgorithm();
 
-       // The warm start setting applies to both phases, so turn it off for the Levenberg-Marquardt phase and tell the user
-       if (LM->m_bWarmStart) {
+       // The warm start setting applies to both phases. The Levenberg-Marquardt phase resumes only if the PSO phase was already finished and the
+       // Levenberg-Marquardt phase had started (checked above). Otherwise it starts from the beginning, so turn warm start off and tell the user.
+       if (LM->m_bWarmStart && !(psoComplete && lmCheckpointsExist)) {
            std::cout << "Warm start: the Levenberg-Marquardt phase starts from the beginning" << std::endl;
            LM->m_bWarmStart = false;
        }
 
-       // Start the Levenberg-Marquardt phase from the best PSO solution
+       // Start the Levenberg-Marquardt phase from the best PSO solution. When the phase resumes, its checkpoints replace this starting point.
        ParameterGroup* pParamGroup = LM->GetParamGroupPtr();
        for (int entryParam = 0; entryParam < pParamGroup->GetNumParams(); entryParam++) {
            pParamGroup->GetParamPtr(entryParam)->SetEstimatedValueTransformed(PSO->m_BestAlternative[entryParam]);

@@ -117,7 +117,7 @@
 									<p align="left">Initial Publication:</p>
 									<time class="time" datetime="2015-11-01">April 11, 2021</time>
 									<p align="left">Modified:</p>
-									<time class="time" datetime="2026-12-03">December 3, 2026</time>
+									<time class="time" datetime="2026-12-04">December 4, 2026</time>
 								</div>
 							</header>
 							<p align="justify">
@@ -196,30 +196,28 @@ EndParticleSwarm
 
 						<h1 id="warmstart">Warm Start</h1>
 						<p align="justify">
-							The PSO algorithm saves the state of the swarm every generation to a checkpoint file named OstPsoGeneration_&lt;g&gt;.txt, where &lt;g&gt; is the
-							generation number. The file is created when the positions of a generation are generated and is updated when the generation has been evaluated, and the
-							checkpoint of the final generation is marked as complete when the analysis ends. The files are written to the same directory as OstOutput0.txt and
-							OstModel*.txt and are kept for every generation. OSTRICH never deletes checkpoint files. Starting an analysis without warm start stops with an error if
-							checkpoint files from a previous analysis are present; move or delete them first, or set OstrichWarmStart to yes to resume that analysis.
+							The PSO algorithm supports checkpoint warm start. How to resume an analysis, and the behavior shared by every algorithm with checkpoint warm start,
+							are described in <a href="../solution/warm_start.html">Warm Start</a>. This section describes what is specific to the PSO algorithm.
 						</p>
 						<p align="justify">
-							To resume an analysis, set OstrichWarmStart to yes in the input file and run OSTRICH again from the same directory. No other settings are needed. The
-							analysis resumes from the most recent checkpoint:
+							The swarm is checkpointed every generation to OstPsoGeneration_&lt;g&gt;.txt, where &lt;g&gt; is the generation number. The sections of the file are:
 						</p>
 						<ul align="justify">
-							<li><b>Interrupted during a generation:</b> The generation is completed and the analysis continues. The positions, velocities, personal bests and global
-							best of the swarm are restored exactly. If OstrichCaching is set to yes, model solves that finished before the interruption are taken from the previous
-							results instead of being solved again. If caching is not enabled, the whole generation is solved again.</li>
-							<li><b>Interrupted between generations:</b> The analysis continues with the next generation.</li>
-							<li><b>Finished analysis:</b> No further model solves are made unless NumGenerations is raised (or ConvergenceVal lowered), in which case the analysis
-							continues from its final generation. This can be used to extend an analysis that ran out of generations.</li>
-							<li><b>Incomplete checkpoint:</b> If the most recent checkpoint file was only partly written when the analysis was interrupted, the checkpoint of the
-							previous generation is used.</li>
+							<li><b>Pending:</b> written when the positions of the generation are created. Holds the settings, the parameters and bounds, the inertia weight,
+							the bound violations and convergence value so far, the global best, and the position and velocity of each particle.</li>
+							<li><b>Evaluated:</b> appended once the generation has been evaluated and recorded. Holds the personal best of each particle and the global best.</li>
 						</ul>
 						<p align="justify">
-							The parameters must be the same, and in the same order, as in the previous analysis; otherwise the analysis stops with an error. The analysis also
-							stops with an error if no checkpoint is found. Other changes to the input file are allowed and are reported in the algorithm metrics at the end of the
-							run:
+							The analysis resumes from the most recent checkpoint:
+						</p>
+						<ul align="justify">
+							<li><b>Pending:</b> The generation is completed and the analysis continues. The positions, velocities, personal bests and global best of the swarm
+							are restored exactly.</li>
+							<li><b>Evaluated:</b> The analysis continues with the next generation.</li>
+							<li><b>Complete:</b> The analysis continues only if NumGenerations was raised or ConvergenceVal lowered.</li>
+						</ul>
+						<p align="justify">
+							Changes to the input file are reconciled as follows:
 						</p>
 						<ul align="justify">
 							<li><b>Algorithm settings:</b> NumGenerations, ConstrictionFactor, CognitiveParam, SocialParam, InertiaReductionRate and ConvergenceVal take their new
@@ -232,8 +230,7 @@ EndParticleSwarm
 						<p align="justify">
 							The random number sequence is not continued from the interrupted analysis, so a resumed analysis is not identical to an uninterrupted one, although
 							it continues the same search. When the PSO algorithm is used in the PSO-GML hybrid, a warm start resumes the PSO phase, or, if the PSO phase finished,
-							starts the Levenberg-Marquardt phase from the best PSO solution. The Levenberg-Marquardt phase does not support warm start and always starts from the
-							beginning.
+							resumes the Levenberg-Marquardt phase (see the <a href="search_pso_gml.html">PSO-GML hybrid</a>).
 						</p>
 
 						<h1>References</h1>

@@ -117,7 +117,7 @@
 										<p align="left">Initial Publication:</p>
 										<time class="time" datetime="2015-11-01">April 11, 2021</time>
 										<p align="left">Modified:</p>
-										<time class="time" datetime="2026-11-01">November 1, 2026</time>
+										<time class="time" datetime="2026-12-04">December 4, 2026</time>
 									</div>
 								</header>
 								<p align="justify">
@@ -133,7 +133,18 @@
 									parameter values in the Parameters group.</li>
 									<li><b>Output:</b> The OstOutput0.txt and OstModelN.txt files of the PSO phase are renamed to OstOutputPSO0.txt and OstModelPSON.txt before the
 									Levenberg-Marquardt phase begins. The OstOutput0.txt and OstModelN.txt files contain the results of the Levenberg-Marquardt phase.</li>
-									<li><b>Warm start:</b> WarmStart is not yet supported for the hybrid algorithm. If WarmStart is set to yes, the analysis will stop with an error.</li>
+									<li><b>Warm start:</b> Set OstrichWarmStart to yes to resume an interrupted analysis (see <a href="../solution/warm_start.html">Warm Start</a>).
+									Each phase checkpoints its progress as described for the <a href="search_pso.html#warmstart">PSO algorithm</a> (OstPsoGeneration_&lt;g&gt;.txt)
+									and the <a href="search_gml.html#warmstart">GML algorithm</a> (OstGmlIteration_&lt;i&gt;.txt):
+										<ul>
+											<li>If the PSO phase was not finished, it resumes from its most recent checkpoint, and the Levenberg-Marquardt phase then starts from the
+											beginning, from the best PSO solution.</li>
+											<li>If the PSO phase was finished, it is skipped. The Levenberg-Marquardt phase resumes from its own checkpoints, or, if it had not yet
+											started, starts from the best PSO solution.</li>
+										</ul>
+									Checkpoint files of the Levenberg-Marquardt phase are checked before the PSO phase runs. Without warm start, they stop the analysis with an error, as
+									for the PSO checkpoint files. With warm start, they also stop the analysis with an error if the PSO phase is not finished under the current settings
+									(for example, if NumGenerations was raised), since the Levenberg-Marquardt phase must then start again; move or delete them to continue.</li>
 								</ul>
 							</article>
 

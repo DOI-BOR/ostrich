@@ -1,0 +1,272 @@
+<!DOCTYPE HTML>
+<!--
+	Future Imperfect by HTML5 UP
+	html5up.net | @ajlkn
+	Free for personal and commercial use under the CCA 3.0 license (html5up.net/license)
+-->
+<html>
+	<head>
+		<title>OSTRICH - Solution - Warm Start</title>
+		<meta charset="utf-8" />
+		<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no" />
+		<link rel="stylesheet" href="../../../assets/css/main.css" />
+	</head>
+	<body class="single is-preload">
+
+		<!-- Wrapper -->
+			<div id="wrapper">
+
+				<!-- Header -->
+					<header id="header">
+						<h1 class="bannerheading"><a href="../../../index.html">OSTRICH</a></h1>
+						<nav class="links">
+							<ul>
+								<li><a href="../overview.html">Overview</a></li>
+								<li><a href="../algorithms/algorithms.html">Algorithms</a></li>
+								<li><a href="../setup/setup.html">Setup</a></li>
+								<li>
+									<div class="dropdown">
+										<a href="solution.html"<button class="dropbtn">
+											Solution
+											<i class="fa fa-caret-down"></i></a>
+										</button>
+										<div class="dropdown-content">
+											<a href="running.html">Running OSTRICH</a>
+											<a href="building.html">Building OSTRICH</a>
+										</div>
+									</div>
+								</li>
+								<li><a href="../output/output.html">Output</a></li>
+								<li><a href="../examples/examples.html">Examples</a></li>
+								<li><a href="../../releases.html">Releases</a></li>
+							</ul>
+						</nav>
+						<nav class="main">
+							<ul>
+								<li class="menu">
+									<a class="fa-bars" href="#menu">Menu</a>
+								</li>
+							</ul>
+						</nav>
+					</header>
+
+				<!-- Menu -->
+				<section id="menu">
+
+					<!-- Links -->
+					<section>
+						<ul class="links">
+							<li>
+								<a href="../overview.html">
+									<h3>Overview</h3>
+									<p>The basics of OSTRICH</p>
+								</a>
+							</li>
+							<li>
+								<a href="../algorithms/algorithms.html">
+									<h3>Algorithms</h3>
+									<p>Algorithms available within OSTRICH</p>
+								</a>
+							</li>
+							<li>
+								<a href="../setup/setup.html">
+									<h3>Setup</h3>
+									<p>Organzing an OSTRICH analysis</p>
+								</a>
+							</li>
+							<li>
+								<a href="solution.html">
+									<h3>Solution</h3>
+									<p>Running an OSTRICH analysis</p>
+								</a>
+							</li>
+							<li>
+								<a href="../output/output.html">
+									<h3>Output</h3>
+									<p>Output of an OSTRICH analysis</p>
+								</a>
+							</li>
+							<li>
+								<a href="../examples/examples.html">
+									<h3>Examples</h3>
+									<p>Examples using OSTRICH</p>
+								</a>
+							</li>
+							<li>
+								<a href="../../contributing.html">
+									<h3>Contributing</h3>
+									<p>Contribute to OSTRICH</p>
+								</a>
+							</li>
+						</ul>
+					</section>
+
+				</section>
+
+				<!-- Main -->
+					<div id="main">
+
+						<!-- Post -->
+							<article class="post">
+								<header>
+									<div class="title">
+										<h2><a href="#">Warm Start</a></h2>
+										<p>Resuming an interrupted analysis from its checkpoints</p>
+									</div>
+									<div class="meta">
+										<p align="left">Initial Publication:</p>
+										<time class="time" datetime="2026-12-04">December 4, 2026</time>
+										<p align="left">Modified:</p>
+										<time class="time" datetime="2026-12-04">December 4, 2026</time>
+									</div>
+								</header>
+								<h1>Contents</h1>
+								<table class="layouttable">
+									<tr>
+										<th><a href="#sec_quick"><p class="tocheading">1 Quick Start</p></a></th>
+										<th><a href="#sec_files"><p class="tocheading">4 Checkpoint Files</p></a></th>
+									</tr>
+									<tr>
+										<th><a href="#sec_resume"><p class="tocheading">2 What Happens When You Resume</p></a></th>
+										<th><a href="#sec_algorithms"><p class="tocheading">5 Algorithms with Checkpoint Warm Start</p></a></th>
+									</tr>
+									<tr>
+										<th><a href="#sec_notes"><p class="tocheading">3 Good to Know</p></a></th>
+										<th></th>
+									</tr>
+								</table>
+								<p align="justify">
+									Some algorithms save a checkpoint after every step of the search: every generation, every iteration, and so on. If a run is interrupted, or
+									runs out of steps, you can pick it up where it stopped instead of starting over. Adding warm start to an algorithm is covered in
+									<a href="warm_start_developers.html">Warm Start for Developers</a>.
+								</p>
+
+								<h1 id="sec_quick">1 Quick Start</h1>
+								<ol align="justify">
+									<li>Set <code>OstrichWarmStart yes</code> in the input file.</li>
+									<li><b>Recommended:</b> also set <code>OstrichCaching yes</code>. Without it, model runs that finished before the interruption are solved
+									again. With it, they are reused from the earlier results.</li>
+									<li>Run OSTRICH again from the same folder.</li>
+									<li>Read the lines starting with <code>Warm start:</code> to see where the run resumed and what changed.</li>
+								</ol>
+
+								<h1 id="sec_resume">2 What Happens When You Resume</h1>
+								<div class="table-wrapper">
+									<table>
+										<thead>
+											<tr><th>If the previous run...</th><th>Then OSTRICH...</th></tr>
+										</thead>
+										<tbody>
+											<tr><td>stopped partway through a step</td><td>finishes that step, then continues</td></tr>
+											<tr><td>stopped between steps</td><td>starts the next step</td></tr>
+											<tr><td>finished</td><td>makes no new model runs, unless you raised the step limit; then it continues from the last step</td></tr>
+											<tr><td>left a half-written checkpoint file</td><td>uses the checkpoint of the step before it</td></tr>
+											<tr><td>used different parameters, or a different order</td><td>stops with an error</td></tr>
+											<tr><td>left no checkpoint files</td><td>stops with an error</td></tr>
+										</tbody>
+									</table>
+								</div>
+								<p align="center">
+									<svg class="ws" width="100%" style="max-width:680px" viewBox="0 0 680 670" role="img" aria-labelledby="wsFlowTitle"><title id="wsFlowTitle">What happens when you resume a run: OSTRICH checks that a checkpoint exists and that the parameters are unchanged, uses the latest complete checkpoint, then finishes an interrupted step, starts the next step, or continues a finished run only if the step limit was raised.</title><style>
+.ws text{font-family:"Source Sans Pro",Helvetica,sans-serif;fill:#003E51}
+.ws .t{font-size:14px;font-weight:600}
+.ws .s{font-size:12px;font-weight:400}
+.ws .c{font-family:"Courier New",monospace;font-size:13px;font-weight:600}
+.ws .box{fill:#DDCBA4;fill-opacity:.35;stroke:#003E51;stroke-width:.75}
+.ws .dec{fill:#007396;fill-opacity:.12;stroke:#007396;stroke-width:1}
+.ws .err{fill:#9A3324;fill-opacity:.1;stroke:#9A3324;stroke-width:1}
+.ws .err+text{fill:#9A3324}
+.ws .new{fill:#C69214;fill-opacity:.2;stroke:#C69214;stroke-width:1}
+.ws .grp{fill:none;stroke:#003E51;stroke-width:.75;stroke-dasharray:4 4}
+.ws .arr{stroke:#003E51;stroke-width:1.25;fill:none}
+</style>
+<defs><marker id="wsArrowU" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M2 1L8 5L2 9" fill="none" stroke="#003E51" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></marker></defs><rect class="box" x="220" y="20" width="240" height="56" rx="6"/><text class="t" x="340.0" y="39.0" text-anchor="middle" dominant-baseline="central">Run OSTRICH again</text><text class="s" x="340.0" y="58.0" text-anchor="middle" dominant-baseline="central">OstrichWarmStart yes</text><line class="arr" x1="340" y1="76" x2="340" y2="104" marker-end="url(#wsArrowU)"/><rect class="dec" x="240" y="106" width="200" height="44" rx="6"/><text class="t" x="340.0" y="128.0" text-anchor="middle" dominant-baseline="central">Checkpoint found?</text><line class="arr" x1="440" y1="128" x2="498" y2="128" marker-end="url(#wsArrowU)"/><text class="s" x="469" y="120" text-anchor="middle">no</text><rect class="err" x="500" y="106" width="140" height="44" rx="6"/><text class="t" style="fill:#9A3324" x="570.0" y="128.0" text-anchor="middle" dominant-baseline="central">Stops, error</text><line class="arr" x1="340" y1="150" x2="340" y2="178" marker-end="url(#wsArrowU)"/><text class="s" x="348" y="168" text-anchor="start">yes</text><rect class="dec" x="240" y="180" width="200" height="44" rx="6"/><text class="t" x="340.0" y="202.0" text-anchor="middle" dominant-baseline="central">Same parameters?</text><line class="arr" x1="440" y1="202" x2="498" y2="202" marker-end="url(#wsArrowU)"/><text class="s" x="469" y="194" text-anchor="middle">no</text><rect class="err" x="500" y="180" width="140" height="44" rx="6"/><text class="t" style="fill:#9A3324" x="570.0" y="202.0" text-anchor="middle" dominant-baseline="central">Stops, error</text><line class="arr" x1="340" y1="224" x2="340" y2="252" marker-end="url(#wsArrowU)"/><text class="s" x="348" y="242" text-anchor="start">yes</text><rect class="box" x="190" y="254" width="300" height="56" rx="6"/><text class="t" x="340.0" y="273.0" text-anchor="middle" dominant-baseline="central">Use latest complete checkpoint</text><text class="s" x="340.0" y="292.0" text-anchor="middle" dominant-baseline="central">Half-written file: the one before</text><line class="arr" x1="340" y1="310" x2="340" y2="338" marker-end="url(#wsArrowU)"/><rect class="dec" x="230" y="340" width="220" height="44" rx="6"/><text class="t" x="340.0" y="362.0" text-anchor="middle" dominant-baseline="central">Where did it stop?</text><path class="arr" d="M340 384 L340 410 L130 410 L130 438" marker-end="url(#wsArrowU)"/><line class="arr" x1="340" y1="410" x2="340" y2="438" marker-end="url(#wsArrowU)"/><path class="arr" d="M340 410 L550 410 L550 438" marker-end="url(#wsArrowU)"/><rect class="box" x="40" y="440" width="180" height="56" rx="6"/><text class="t" x="130.0" y="459.0" text-anchor="middle" dominant-baseline="central">Finish that step</text><text class="s" x="130.0" y="478.0" text-anchor="middle" dominant-baseline="central">Stopped partway</text><rect class="box" x="250" y="440" width="180" height="56" rx="6"/><text class="t" x="340.0" y="459.0" text-anchor="middle" dominant-baseline="central">Start next step</text><text class="s" x="340.0" y="478.0" text-anchor="middle" dominant-baseline="central">Stopped between steps</text><rect class="dec" x="460" y="440" width="180" height="56" rx="6"/><text class="t" x="550.0" y="459.0" text-anchor="middle" dominant-baseline="central">Step limit raised?</text><text class="s" x="550.0" y="478.0" text-anchor="middle" dominant-baseline="central">Run had finished</text><path class="arr" d="M130 496 L130 552 L198 552" marker-end="url(#wsArrowU)"/><line class="arr" x1="340" y1="496" x2="340" y2="528" marker-end="url(#wsArrowU)"/><path class="arr" d="M500 496 L500 552 L442 552" marker-end="url(#wsArrowU)"/><text class="s" x="508" y="522" text-anchor="start">yes</text><line class="arr" x1="600" y1="496" x2="600" y2="608" marker-end="url(#wsArrowU)"/><text class="s" x="608" y="522" text-anchor="start">no</text><rect class="box" x="200" y="530" width="240" height="44" rx="6"/><text class="t" x="320.0" y="552.0" text-anchor="middle" dominant-baseline="central">Search continues</text><rect class="box" x="456" y="610" width="184" height="44" rx="6"/><text class="t" x="548.0" y="632.0" text-anchor="middle" dominant-baseline="central">Ends, no new runs</text></svg>
+								</p>
+
+								<h1 id="sec_notes">3 Good to Know</h1>
+								<ul align="justify">
+									<li><b>Checkpoint files are never deleted.</b> A new run without warm start stops if checkpoint files from an earlier run are in the folder,
+									so they are never overwritten by accident. To start fresh, move or delete them first.</li>
+									<li><b>You can change settings.</b> Algorithm settings and parameter bounds can change between runs. Each change is shown in a
+									<code>Warm start:</code> line and listed again at the end of OstOutput0.txt. The page of each algorithm says how its settings are handled.</li>
+									<li><b>You can extend a finished run.</b> Raise the step limit (for example, NumGenerations or MaximumIterations) and resume.</li>
+									<li><b>Results are not recorded twice.</b> A step that was already written to OstOutput0.txt is not written again.</li>
+								</ul>
+								<p align="justify">
+									For example, resuming a particle swarm run that stopped partway through generation 3, after the upper bound of x1 was lowered:
+								</p>
+<pre><code>Warm start: resuming from OstPsoGeneration_3.txt (pending)
+Warm start: Bounds of x1 changed from [0.1, 5] to [0.1, 2]
+Warm start: The previous best solution is outside the new bounds and was replaced
+</code></pre>
+								<p align="justify">
+									The same information is listed at the end of OstOutput0.txt. Caching was off in this run, so all 8 model runs of generation 3 were solved
+									again:
+								</p>
+<pre><code>Warm Start              : Resumed from generation 3 (pending)
+Warm Start Model Solves : 8 of 8 alternatives solved to complete generation 3
+Warm Start Note         : Bounds of x1 changed from [0.1, 5] to [0.1, 2]
+Warm Start Note         : The previous best solution is outside the new bounds and was replaced
+</code></pre>
+
+								<h1 id="sec_files">4 Checkpoint Files</h1>
+								<p align="justify">
+									Each step has its own plain-text file, named after the algorithm and the step, such as OstPsoGeneration_3.txt or OstGmlIteration_3.txt. The
+									file is written in sections as the step progresses: <b>Pending</b> before the step is solved, <b>Evaluated</b> once it is solved and recorded,
+									and <b>Complete</b> on the last step of the run. Some algorithms add their own sections in between. A section only counts once its
+									<code>End...</code> line is written, which is how OSTRICH recognizes a half-written file.
+								</p>
+								<p align="justify">
+									A shortened example from the GML algorithm (lines removed are marked “...”):
+								</p>
+<pre><code>OstrichGmlCheckpoint 1
+Iteration 2
+BeginPending
+MaximumIterations 6
+...
+Parameters x1 x2 x3
+BestObjective 1.4900794845958387
+BestAlternative 1.2100000000000002 0.3 0
+...
+EndPending
+
+BeginJacobian
+...
+EndJacobian
+
+BeginEvaluated
+BestObjective 1.13696151322702
+BestAlternative 1.3310000000000002 0.3 0
+ObjectiveTolerance 0.23697928534637633
+StepSize 0.1
+EndEvaluated
+</code></pre>
+								<p align="justify">
+									You do not need to edit these files. They are plain text so that you can check what a run did.
+								</p>
+
+								<h1 id="sec_algorithms">5 Algorithms with Checkpoint Warm Start</h1>
+								<ul align="justify">
+									<li><a href="../algorithms/search_pso.html#warmstart">Particle Swarm Optimization (PSO)</a>: OstPsoGeneration_&lt;g&gt;.txt</li>
+									<li><a href="../algorithms/search_gml.html#warmstart">Gauss Marquardt Levenberg (GML)</a>: OstGmlIteration_&lt;i&gt;.txt</li>
+									<li><a href="../algorithms/search_pso_gml.html">PSO with GML Polishing (PSO-GML)</a>: the checkpoints of both phases</li>
+								</ul>
+								<p align="justify">
+									Other algorithms may support the older form of warm start, which restarts from the model runs in the OstModel files without a checkpoint
+									(see <a href="running.html#sec_restart">Restarting an OSTRICH Run</a>).
+								</p>
+
+							</article>
+
+					</div>
+			</div>
+
+		<!-- Scripts -->
+			<script src="../../../assets/js/jquery.min.js"></script>
+			<script src="../../../assets/js/browser.min.js"></script>
+			<script src="../../../assets/js/breakpoints.min.js"></script>
+			<script src="../../../assets/js/util.js"></script>
+			<script src="../../../assets/js/main.js"></script>
+
+	</body>
+</html>

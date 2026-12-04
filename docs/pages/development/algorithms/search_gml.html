@@ -117,7 +117,7 @@
 									<p align="left">Initial Publication:</p>
 									<time class="time" datetime="2015-11-01">April 11, 2021</time>
 									<p align="left">Modified:</p>
-									<time class="time" datetime="2015-11-01">December 1, 2026</time>
+									<time class="time" datetime="2026-12-04">December 4, 2026</time>
 								</div>
 							</header>
 							<p align="justify">
@@ -159,7 +159,75 @@ EndLevMarAlg
 							<li><b>ConvergenceTolerance:</b> The algorithm convergence value – the step size is reduced when the relative reduction in the objective function (i.e. phi, Φ)
 							over an iteration is less than or equal to this value. The default is 0.</li>
 						</ul>
-						
+
+						<h1 id="warmstart">Warm Start</h1>
+						<p align="justify">
+							The GML algorithm supports checkpoint warm start. How to resume an analysis, and the behavior shared by every algorithm with checkpoint warm start,
+							are described in <a href="../solution/warm_start.html">Warm Start</a>. This section describes what is specific to the GML algorithm.
+						</p>
+						<p align="justify">
+							The analysis is checkpointed every iteration to OstGmlIteration_&lt;i&gt;.txt, where &lt;i&gt; is the iteration number. The sections of the file are:
+						</p>
+						<ul align="justify">
+							<li><b>Pending:</b> written when the Jacobian samples of the iteration are created. Holds the settings, the parameters and bounds, the step size,
+							objective tolerance and best solution carried into the iteration, and the samples.</li>
+							<li><b>Jacobian:</b> appended once the samples are solved and the Jacobian is calculated. Holds the Jacobian as a
+							<a href="#jacobian">Jacobian record</a>.</li>
+							<li><b>Evaluated:</b> appended once the lambda search has finished and the iteration has been recorded. Holds the new best solution and the step size
+							for the next iteration.</li>
+						</ul>
+						<p align="justify">
+							Unlike PSO, a warm start reads the checkpoints of every iteration, so that the Jacobian of each finished iteration is restored. Every iteration before
+							the most recent one must have a complete checkpoint; otherwise the analysis stops with an error. The analysis then resumes from the most recent
+							checkpoint:
+						</p>
+						<ul align="justify">
+							<li><b>Pending:</b> The samples are solved and the iteration continues.</li>
+							<li><b>Jacobian:</b> The Jacobian of the iteration is restored exactly from the checkpoint, and the lambda search is repeated.</li>
+							<li><b>Evaluated:</b> The analysis continues with the next iteration.</li>
+							<li><b>Complete:</b> The analysis continues only if MaximumIterations was raised or StepTolerance lowered.</li>
+						</ul>
+						<p align="justify">
+							The GML algorithm has no random elements, so a resumed analysis follows the same path as one that was not interrupted. The previous model solves are
+							read back from the OstModel files, which hold the parameters and objectives with 7 significant digits. A previous solve is only reused if its parameters
+							are exactly those of a new sample, and a reused objective carries the precision of the OstModel file, so the last digit of the results may differ from
+							an analysis that was not interrupted.
+						</p>
+						<p align="justify">
+							Changes to the input file are reconciled as follows:
+						</p>
+						<ul align="justify">
+							<li><b>Algorithm settings:</b> MaximumIterations, ConvergenceTolerance, StepScale, StepTolerance and MinimumLambdas take their new values. The step size
+							continues from the checkpoint, since it is reduced as the analysis progresses, so a change to StepSize is reported but not used.</li>
+							<li><b>Number of processes:</b> The number of lambdas tried in each round of the lambda search depends on the number of processes, so a change is
+							reported, and the resumed analysis may then differ from one that was not interrupted.</li>
+							<li><b>DerivativeType or parameter bounds:</b> The samples of an unfinished iteration are created again for the new setup. If the best solution is
+							outside the new bounds, it is moved inside them and solved again with the next Jacobian samples.</li>
+						</ul>
+
+						<h1 id="jacobian">Jacobian Records</h1>
+						<p align="justify">
+							Each checkpoint file holds the Jacobian of its iteration as a human-readable table, between the lines BeginJacobian and EndJacobian. The table has
+							one row per parameter, giving whether the parameter was locked out of the Jacobian, its value at the point the derivatives were taken about, the
+							perturbed value of each sample with the objective of that sample, and the partial derivative of the objective. Values are written exactly, so they
+							can be read back without loss. A “-” marks a parameter without samples. For example, with forward differences:
+						</p>
+<pre><code>BeginJacobian
+DerivativeType FirstForward
+StepSize 0.1
+BaseObjective 8.72781533710845
+#Parameter  Locked  BasePoint  Perturbed  Objective          Derivative
+ParA        no      2          2.2        7.43564922833157   -6.46083054388439
+ParB        no      0.5        0.55       9.09990166812391   7.441726620309226
+ParC        no      2          2.2        7.814905698988449  -4.564548190599997
+EndJacobian
+</code></pre>
+						<p align="center" id="fig2"><b>Figure 2: Jacobian Record of a Checkpoint File</b></p>
+						<p align="justify">
+							With central differences, the sample columns are Lower, ObjLower, Upper and ObjUpper. The same table, without the Objective and Derivative columns,
+							records the samples of the iteration before they are solved (between BeginSamples and EndSamples).
+						</p>
+
 						<h1>References</h1>
 						<p align="justify">
 							Levenberg, K. 1944. A Method for the Solution of Certain Problems in Least Squares. Quarterly of Applied Mathematics 2, 164-168.
