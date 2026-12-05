@@ -996,7 +996,7 @@ void Algorithm::ConfigureSolveCounts(int workerRank, bool bMPI, int solves) {
 /**************************************************************************************************************************************************************
 MPI Communication - ConfigureObjectiveType()
 
-Sends the objective type (single or multi) and the number of objectives from the primary to the secondary worker
+Sends the objective type (single, multi or residuals) and the number of objectives from the primary to the secondary worker
 **************************************************************************************************************************************************************/
 void Algorithm::ConfigureObjectiveType(int workerRank, bool bMPI) {
 
@@ -1024,6 +1024,27 @@ void Algorithm::SetMultiObjective(int numberOfObjectives) {
         m_bPreserveModelBest = false;
         LogError(ERR_FILE_IO, "PreserveBestModel is not available for multi-objective algorithms and has been disabled.");
         std::cout << "PreserveBestModel is not available for multi-objective algorithms and has been disabled." << std::endl;
+    }
+}
+
+/**************************************************************************************************************************************************************
+SetResidualObjectives()
+
+Configures a solution in which each solve returns one objective per observation: its weighted residual, weight x (measured - simulated). Used by regression
+statistics, which needs the change in every observation to build the Jacobian. The solves are managed by ManageMultiObjectiveIterations(). This must be
+called before ConfigureWorkers().
+
+Preserving the best model compares single objectives, so it is not available for these solutions and is disabled.
+**************************************************************************************************************************************************************/
+void Algorithm::SetResidualObjectives() {
+
+    m_ObjectiveType = residuals;
+    m_NumObjectives = (std::max)(m_pObsGroup->GetNumObs(), 1);   // parentheses guard against the Windows max() macro
+
+    if (m_bPreserveModelBest) {
+        m_bPreserveModelBest = false;
+        LogError(ERR_FILE_IO, "PreserveBestModel is not available for regression statistics and has been disabled.");
+        std::cout << "PreserveBestModel is not available for regression statistics and has been disabled." << std::endl;
     }
 }
 
@@ -1448,8 +1469,9 @@ void Algorithm::StoreMultiObjectiveResult(const std::vector<std::vector<double>>
 /**************************************************************************************************************************************************************
 MPI Communication - ManageMultiObjectiveIterations()
 
-Manages the solution of a set of parameter alternatives when using multiple objective functions. Each entry of the objectives vector receives the vector
-of objectives (one per observation group) of the corresponding alternative. SetMultiObjective() must be called before the workers are configured.
+Manages the solution of a set of parameter alternatives when each solve returns several objectives. Each entry of the objectives vector receives the vector
+of objectives of the corresponding alternative: one per observation group after SetMultiObjective(), or one residual per observation after
+SetResidualObjectives(). One of these must be called before the workers are configured.
 **************************************************************************************************************************************************************/
 void Algorithm::ManageMultiObjectiveIterations(const std::vector<std::vector<double>>& parameters, int startingIndex,
                                                std::vector<std::vector<double>>& objectives) {

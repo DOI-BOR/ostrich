@@ -100,6 +100,7 @@ public:
     void ManageMultiObjectiveIterations(const std::vector<std::vector<double>>& parameters, int startingIndex,
                                         std::vector<std::vector<double>>& objectives); // Solve using multiple objective functions
     void SetMultiObjective(int numberOfObjectives);                                 // Configure a multi-objective solution. Call before ConfigureWorkers().
+    void SetResidualObjectives();                                                   // Configure solves that return one residual per observation. Call before ConfigureWorkers().
     int GetNumberOfObjectives() { return m_NumObjectives; }                         // Gets the number of objectives returned by each solve
     void TerminateWorkers();                                                        // Terminate all workers
     void ReceiveFinalReadySignals();                                                // Clears the ready signal each worker sends after it is terminated
@@ -134,7 +135,7 @@ private:
     std::vector<std::vector<double>> m_CacheMultiObjectives;                        // Objectives associated with each cache member (multi-objective)
 
     // Objective type information
-    int m_ObjectiveType = single;                                                   // Objective type sent to the workers (single or multi)
+    int m_ObjectiveType = single;                                                   // Objective type sent to the workers (single, multi or residuals)
     int m_NumObjectives = 1;                                                        // Number of objectives returned by each solve
 
     // Solution information

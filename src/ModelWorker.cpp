@@ -106,7 +106,7 @@ void ModelWorker::SetupMPI() {
     // Get number of existing solves
     ReveiveWorkerSolves();
 
-    // Get the objective type (single or multi-objective)
+    // Get the objective type (single, multi or residuals)
     ReceiveWorkerObjectiveType();
 
 }
@@ -493,7 +493,7 @@ void  ModelWorker::ReveiveWorkerSolves(void) {
 /**************************************************************************************************************************************************************
 ReceiveWorkerObjectiveType
 
-Receives the objective type (single or multi) and the number of objectives from the primary worker
+Receives the objective type (single, multi or residuals) and the number of objectives from the primary worker
 **************************************************************************************************************************************************************/
 void  ModelWorker::ReceiveWorkerObjectiveType(void) {
 
@@ -784,7 +784,7 @@ void  ModelWorker::CommenceMPIWork() {
                 }
 
             } else {
-                // Multi-objective solve. Call the solve function.
+                // Solve returning one objective per observation group (multi) or per observation (residuals). Call the solve function.
                 std::vector<double> objectives;
                 try {
                     objectives = ExecuteMulti();
@@ -1171,7 +1171,7 @@ void ModelWorker::SetSolveCounter(int solves) {
 /**************************************************************************************************************************************************************
 SetObjectiveType
 
-Sets the objective type (single or multi) and the number of objectives returned by each solve
+Sets the objective type (single, multi or residuals) and the number of objectives returned by each solve
 **************************************************************************************************************************************************************/
 void ModelWorker::SetObjectiveType(int type, int objectives) {
 
@@ -1363,18 +1363,31 @@ double ModelWorker::ExecuteSingle(void) {
 /**************************************************************************************************************************************************************
 ExecuteMulti()
 
-Executes the model and returns a vector of objective function values: the WSSE of each observation group.
+Executes the model and returns a vector of objective function values. What the values are depends on the objective type set by the primary worker:
+- multi:     the WSSE of each observation group, used by the multi-objective algorithms.
+- residuals: the weighted residual of each observation, weight x (measured - simulated), used by regression statistics. These are the terms whose squares
+             make up the WSSE.
 **************************************************************************************************************************************************************/
 std::vector<double> ModelWorker::ExecuteMulti(void) {
 
     // Substitute the parameters, solve the model and extract the observations. The working directory is the model directory on return.
     std::filesystem::path parentPath = RunModel();
 
-    // Compute the objectives (one per observation group)
-    // TODO: add other objective types
-    WSSE objFunc = WSSE(observationGroup, false, 0);
+    // Compute the objectives
     std::vector<double> objectives(numberOfObjectives, INFINITY);
-    objFunc.CalcMultiObjFunc(objectives.data(), numberOfObjectives);
+
+    if (objectiveType == residuals) {
+        // One objective per observation: its weighted residual. The Box-Cox transformation is not applied, matching the WSSE computed by the workers.
+        const int numberOfObservations = (std::min)(numberOfObjectives, observationGroup->GetNumObs());   // parentheses guard against the Windows min() macro
+        for (int entryObservation = 0; entryObservation < numberOfObservations; entryObservation++) {
+            objectives[entryObservation] = observationGroup->GetObsPtr(entryObservation)->CalcResidual(false, true);
+        }
+
+    } else {
+        // One objective per observation group: the WSSE of the group
+        WSSE objFunc = WSSE(observationGroup, false, 0);
+        objFunc.CalcMultiObjFunc(objectives.data(), numberOfObjectives);
+    }
 
     // Output results
     m_CurMultiObj = objectives;
@@ -1579,6 +1592,13 @@ void ModelWorker::Write(double objFuncVal) {
     if (solveCounter == 1) {
         if (objectiveType == single) {
             fprintf(pFile, "Run   obj.function   ");
+        }
+        else if (objectiveType == residuals) {
+            // One residual column per observation
+            fprintf(pFile, "Run   ");
+            for (int entryObjective = 0; entryObjective < numberOfObjectives; entryObjective++) {
+                fprintf(pFile, "res.%-10s  ", observationGroup->GetObsPtr(entryObjective)->GetName());
+            }
         }
         else {
             // One objective column per observation group
