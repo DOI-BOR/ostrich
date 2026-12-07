@@ -1,14 +1,11 @@
-/******************************************************************************
+/**************************************************************************************************************************************************************
 File     : Model.cpp
 Author   : L. Shawn Matott and Vijaykumar Raghavan
 Copyright: 2003, L. Shawn Matott and Vijaykumar Raghavan
 
-The Model class encapsulates the interaction of the Ostrich optimization tools
-with the externally executed modeling program. The class divides 
-model components into three groups: the parameter group, the observation group 
-and the objective function group. In addition to being able to execute the 
-model, the Model class provides Ostrich algorithms with access to 
-these groups. 
+The Model class encapsulates the interaction of the Ostrich optimization tools with the externally executed modeling program. The class divides model
+components into three groups: the parameter group, the observation group and the objective function group. In addition to being able to execute the model,
+the Model class provides Ostrich algorithms with access to these groups.
 
 Version History
 03-09-03    lsm   added copyright information and initial comments.
@@ -17,28 +14,21 @@ Version History
 03-05-04    lsm   added parallel model execution,
 03-24-04    lsm   added support for internal models
 07-08-04    lsm   added PATO hooks
-08-17-04    lsm   RAM fragmentation fixes, metrics collection and reporting
-                  Added template file check, added support for PATO.
+08-17-04    lsm   RAM fragmentation fixes, metrics collection and reporting. Added template file check, added support for PATO.
 12-02-04    lsm   Added support for Geometry parameters
 01-18-05    lsm   Addded support for Generalized Constrained Optimization (GCOP)
 01-18-05    lsm   Addded check for existence of model executable
 10-22-05    lsm   Added support for SGI/IRIX environment, refined error handling
-01-01-07    lsm   Added support for checking global sensitivity of parameters and
-                  observations; items that are not sensitive over the entire range
-                  of parameter values are removed from consideration. To select this
-                  option, users enter the following line in the main configuration
-                  section:
+01-01-07    lsm   Added support for checking global sensitivity of parameters and observations; items that are not sensitive over the entire range of
+                  parameter values are removed from consideration. To select this option, users enter the following line in the main configuration section:
                      CheckSensitivities   yes
-01-01-07    lsm   Added support for surrogate-model approach to calibration, ranking and
-                  selection. To select this option, users enter the following line in the 
-                  main configuration section:
+01-01-07    lsm   Added support for surrogate-model approach to calibration, ranking and selection. To select this option, users enter the following line in
+                  the main configuration section:
                      SurrogateApproach   yes
 01-01-07    lsm   Added model initialization and bookkepping calls.
-07-13-07    lsm   Added support for the EPA SuperMUSE cluster. To select this option, 
-                  users enter the following line in the main configuration section:
+07-13-07    lsm   Added support for the EPA SuperMUSE cluster. To select this option, users enter the following line in the main configuration section:
                      SuperMUSE yes
-                  Users must also define various parameters in the 'SuperMUSE' 
-                  section of the input file (See SuperMUSE.h for details):
+                  Users must also define various parameters in the 'SuperMUSE' section of the input file (See SuperMUSE.h for details):
                      BeginSuperMUSE
                        OstrichTaskerHostName <host_name>
                        TaskFile         <file_name>
@@ -48,16 +38,29 @@ Version History
                        ScriptFile       <file_name>
                        MaxJobTime       <integer>
                      EndSuperMUSE
-03-20-2010   lsm   Added support for warm starting Ostrich using previously
-                   generated OstModel0.txt file.
-******************************************************************************/
-#include <mpi.h>
-#include <math.h>
-#include <string.h>
-#include <string>
-#include <filesystem>
+03-20-2010   lsm   Added support for warm starting Ostrich using previously generated OstModel0.txt file.
+**************************************************************************************************************************************************************/
 
+// Include the header
 #include "Model.h"
+
+// Include C++ classes
+#include <algorithm>                                                             // std::ranges::fill
+#include <cmath>                                                                 // std::fabs
+#include <cstdlib>                                                               // std::system, for the model and user scripts
+#include <filesystem>                                                            // std::filesystem, for the model subdirectory
+#include <format>                                                                // std::format
+#include <fstream>                                                               // std::ifstream, for the cache
+#include <iostream>                                                              // std::cout
+#include <optional>                                                              // std::optional
+#include <span>                                                                  // std::span, for the objectives of a multi-objective run
+#include <string_view>                                                           // std::string_view
+#include <system_error>                                                          // std::error_code
+
+// Include MPI
+#include <mpi.h>
+
+// Include custom classes
 #include "ObservationGroup.h"
 #include "Observation.h"
 #include "ResponseVarGroup.h"
@@ -73,1795 +76,1262 @@ Version History
 #include "SuperMUSE.h"
 #include "ParameterCorrection.h"
 #include "GenConstrainedOpt.h"
-
 #include "IsoParse.h"
 #include "BoxCoxModel.h"
 #include "Utility.h"
-#include "WriteUtility.h"
+#include "WriteUtility.h"                                                        // OpenFileHandle, WriteText and FormatPreciseNumber (via WriteUtility2.h)
+#include "ReadUtility.h"                                                         // ConfigFile, Field, Trimmed, ToLower, Contains, IsYes and ReadFieldValue
 #include "Exception.h"
 #include "SuperMuseUtility.h"
 
-#define JOB_SUCCEDDED (0)
-#define JOB_FAILED    (1)
-#define JOB_TIMED_OUT (2)
 
-//objective function categories passed to PreserveModel output script
-IroncladString ObjFuncBest          = "best";
-IroncladString ObjFuncBehavioral    = "behavioral";
-IroncladString ObjFuncNonBehavioral = "non-behavioral";
-IroncladString ObjFuncDominated     = "dominated";
-IroncladString ObjFuncNonDominated  = "non-dominated";
-IroncladString ObjFuncOther         = "other";
+namespace {
 
-/******************************************************************************
+// Objective function categories passed to the PreserveModel output script
+constexpr UnchangeableString kObjFuncBest = "best";
+constexpr UnchangeableString kObjFuncBehavioral = "behavioral";
+constexpr UnchangeableString kObjFuncNonBehavioral = "non-behavioral";
+constexpr UnchangeableString kObjFuncDominated = "dominated";
+constexpr UnchangeableString kObjFuncNonDominated = "non-dominated";
+constexpr UnchangeableString kObjFuncOther = "other";
+
+// Output redirection appended to commands run through the shell. On Linux (bash, dash and csh) both output and errors are redirected.
+#ifdef _WIN32
+constexpr std::string_view kRedirectErrors = "";
+#else
+constexpr std::string_view kRedirectErrors = " 2>&1";
+#endif
+
+/**************************************************************************************************************************************************************
+NextFileName()
+
+Reads a file name starting at 'pos'. File names can contain spaces and end at a tab, a ';', the end of the line, or a carriage return / line feed. On return
+'pos' is positioned after the name (and after the ';' separator, if present). Matches the parsing of Algorithm.cpp.
+**************************************************************************************************************************************************************/
+std::string NextFileName(std::string_view text, std::size_t& pos) {
+
+    // Skip leading whitespace and separators
+    while (pos < text.size() && (IsWhitespace(text[pos]) || text[pos] == ';')) { pos++; }
+
+    // Read until a non-space whitespace character or a separator is reached
+    const std::size_t start = pos;
+    while (pos < text.size() && (text[pos] == ' ' || !IsWhitespace(text[pos])) && text[pos] != ';') { pos++; }
+    std::string name(text.substr(start, pos - start));
+
+    // Trim trailing spaces (required for Linux compatibility)
+    name.erase(name.find_last_not_of(' ') + 1);
+
+    // Skip past the separator to prevent future parse errors
+    if (pos < text.size() && text[pos] == ';') { pos++; }
+    return name;
+}
+
+/**************************************************************************************************************************************************************
+CommandAfterToken()
+
+Reads the executable or script named after the first token of a configuration line (for example 'ModelExecutable  <path>'), taking care to preserve the full
+path even in the presence of long and space-separated filenames. A path containing a space is wrapped in quotes so it can be passed to the shell.
+**************************************************************************************************************************************************************/
+std::string CommandAfterToken(const std::string& line) {
+
+    // The command follows the first space or tab after the token
+    const std::size_t tokenStart = line.find_first_not_of(" \t");
+    const std::size_t tokenEnd = (tokenStart == std::string::npos) ? std::string::npos : line.find_first_of(kWhitespace, tokenStart);
+    if (tokenEnd == std::string::npos || line[tokenEnd] == '\r' || line[tokenEnd] == '\n') {
+        LogError(ERR_FILE_IO, "Model() : Unexpected end of input");
+        ExitProgram(1);
+    }
+
+    // Read the (possibly space-containing) name, wrapping it in quotes if needed
+    std::size_t pos = tokenEnd;
+    const std::string name = NextFileName(line, pos);
+    if (name.find(' ') != std::string::npos) { return "\"" + name + "\""; }
+    return name;
+}
+
+/**************************************************************************************************************************************************************
+Unquoted()
+
+Returns a command without the quotes added by CommandAfterToken(), for use as a path.
+**************************************************************************************************************************************************************/
+std::string Unquoted(const std::string& command) {
+
+    if (command.size() >= 2 && command.front() == '"' && command.back() == '"') { return Trimmed(command.substr(1, command.size() - 2)); }
+    return command;
+}
+
+/**************************************************************************************************************************************************************
+StageToDirectory()
+
+Copies a model executable or script into the model subdirectory, replacing any earlier copy. A failure is ignored here; the existence of the file is
+checked separately.
+**************************************************************************************************************************************************************/
+void StageToDirectory(const std::string& command, const std::string& directory) {
+
+    const std::filesystem::path source = Unquoted(command);
+    std::error_code ignored;
+    std::filesystem::copy_file(source, std::filesystem::path(directory) / source.filename(), std::filesystem::copy_options::overwrite_existing, ignored);
+}
+
+/**************************************************************************************************************************************************************
+RequireFile()
+
+Stops the program if the executable or script named by the command does not exist. The message names the file; an empty description logs the command
+itself, as the model executable check always has.
+**************************************************************************************************************************************************************/
+void RequireFile(const std::string& command, std::string_view description) {
+
+    const std::string path = Unquoted(command);
+    if (std::filesystem::exists(path)) { return; }
+
+    if (description.empty()) { LogError(ERR_FILE_IO, command.c_str()); }
+    else { LogError(ERR_FILE_IO, std::format("File for {} (|{}|) not found", description, path).c_str()); }
+    ExitProgram(1);
+}
+
+/**************************************************************************************************************************************************************
+ProcessorRank()
+
+MPI rank of this processor.
+**************************************************************************************************************************************************************/
+int ProcessorRank() {
+
+    int rank = 0;
+    MPI_Comm_rank(MPI_COMM_WORLD, &rank);
+    return rank;
+}
+
+/**************************************************************************************************************************************************************
+class ModelDirectory
+
+Moves into the model subdirectory for the lifetime of the object and back out when it goes out of scope (including on an early return). Nothing is done
+when the model runs in the current directory ('.').
+**************************************************************************************************************************************************************/
+class ModelDirectory {
+public:
+    explicit ModelDirectory(const std::string& directory) : m_bActive(!directory.starts_with('.')) {
+        if (m_bActive) { std::filesystem::current_path(directory); }
+    }
+    ~ModelDirectory() {
+        if (m_bActive) { std::filesystem::current_path(".."); }
+    }
+    ModelDirectory(const ModelDirectory&) = delete;
+    ModelDirectory& operator=(const ModelDirectory&) = delete;
+
+private:
+    bool m_bActive;                                                              // true if the constructor moved into a subdirectory
+};
+
+} // namespace
+
+
+/**************************************************************************************************************************************************************
 GetObjFuncStr()
-******************************************************************************/
-UnchangeableString Model::GetObjFuncStr(void)
-{
-	return m_pObjFunc->GetObjFuncStr(); 
-}/* end GetObjFuncStr() */
+**************************************************************************************************************************************************************/
+UnchangeableString Model::GetObjFuncStr() {
 
-/******************************************************************************
+    return m_pObjFunc->GetObjFuncStr();
+}
+
+/**************************************************************************************************************************************************************
 PerformParameterCorrections()
-******************************************************************************/
-void Model::PerformParameterCorrections(void)
-{ 
-	if (m_pParameterCorrection != NULL) m_pParameterCorrection->Execute(); 
-}/* end PerformParameterCorrections() */
+**************************************************************************************************************************************************************/
+void Model::PerformParameterCorrections() {
 
-/******************************************************************************
- SaveBest()
-******************************************************************************/
-void Model::SaveBest(int id)
-{
-   char saveDir[DEF_STR_SZ];
-   if(m_bSave)
-   {
-      //cd to model subdirectory, if needed
-      if(m_DirPrefix[0] != '.') 
-      {
-         sprintf(saveDir, "%s%d", m_DirPrefix, id);
-         MY_CHDIR(saveDir);
-      }
- 
-      system(m_SaveCmd);
+    if (m_pParameterCorrection) { m_pParameterCorrection->Execute(); }
+}
 
-      if(m_DirPrefix[0] != '.') 
-      {
-         //cd out of model subdirectory, if needed
-         MY_CHDIR("..");
-      }
-   }
-}/* end SaveBest() */
+/**************************************************************************************************************************************************************
+SaveBest()
 
-/******************************************************************************
- PreserveModel()
-******************************************************************************/
-void Model::PreserveModel(int rank, int trial, int counter, IroncladString ofcat)
-{
-   char tmp[DEF_STR_SZ];
+Runs the user's PreserveBestModel script in the model subdirectory of the given processor.
+**************************************************************************************************************************************************************/
+void Model::SaveBest(int id) {
 
-   if(m_bPreserveModelOutput == false)
-   {
-      return;
-   }
+    if (!m_bSave) { return; }
 
-   /* use built in preservation option
-      Saves everything that was not an input file or folder
-   */
-   if(m_PreserveCmd == NULL)
-   {   
-      // Get the current path to the worker
-      std::filesystem::path directory = std::filesystem::current_path();
-      
-      // Move up one directory to project directory
-      directory = directory.parent_path();
+    // Move to the model subdirectory, if needed, then run the script
+    const ModelDirectory directory(m_DirPrefix.starts_with('.') ? m_DirPrefix : m_DirPrefix + std::to_string(id));
+    std::system(m_SaveCmd.c_str());
+}
 
-      // Construct the archive folder
-      directory /= std::string("archive");
-      if (!std::filesystem::exists(directory)) {
-          std::filesystem::create_directory(directory);
-      };
+/**************************************************************************************************************************************************************
+PreserveModel()
 
-      // Construct the worker folder
-      directory /= m_DirPrefix + std::to_string(rank);
-      if (!std::filesystem::exists(directory)) {
-          std::filesystem::create_directory(directory);
-      }
+Preserves the output of the latest model run, either with the built-in option (which archives everything that was not an input file or folder) or with
+the user-supplied preservation command.
+**************************************************************************************************************************************************************/
+void Model::PreserveModel(int rank, int trial, int counter, IroncladString ofcat) {
 
-      // Construct the run folder 
-      directory /= "run_" + std::to_string(counter - 1); // This adjusts by one to align with the model output files
-      std::filesystem::create_directory(directory);
+    if (!m_bPreserveModelOutput) { return; }
 
-      // Move the files from the worker to the archive
-      // TODO: Add an exclude operation to prevent copying unnecessary files
-      std::filesystem::copy(std::filesystem::current_path(), directory, std::filesystem::copy_options::recursive);
+    // Run the user-supplied preservation command
+    if (!m_PreserveCmd.empty()) {
+        const std::string command = std::format("{} {} {} {} {} > OstPreserveModelOut.txt{}", m_PreserveCmd, rank, trial, counter, ofcat, kRedirectErrors);
+        std::system(command.c_str());
+        return;
+    }
 
-      // Cleanup the worker
-      m_pFileCleanupList->Cleanup(directory);
+    // Built-in option: the archive folder sits in the project directory, one level above the worker
+    std::filesystem::path directory = std::filesystem::current_path().parent_path() / "archive";
+    std::filesystem::create_directory(directory);
 
-   }/* end if() */
-   /* run the user-supplied preservation command */
-   else
-   {
-      sprintf(tmp, "%s %d %d %d %s", m_PreserveCmd, rank, trial, counter, ofcat); 
+    // Worker folder, then the run folder (adjusted by one to align with the model output files)
+    directory /= m_DirPrefix + std::to_string(rank);
+    std::filesystem::create_directory(directory);
+    directory /= "run_" + std::to_string(counter - 1);
+    std::filesystem::create_directory(directory);
 
-      #ifdef _WIN32 //windows version
-         strcat(tmp, " > OstPreserveModelOut.txt");
-      #else //Linux (bash, dash, and csh)
-         // '>&' redircts both output and error
-         strcat(tmp, " > OstPreserveModelOut.txt 2>&1"); 
-      #endif
+    // Copy the files from the worker to the archive, then remove the input files from the archive copy
+    // TODO: Add an exclude operation to prevent copying unnecessary files
+    std::filesystem::copy(std::filesystem::current_path(), directory, std::filesystem::copy_options::recursive);
+    m_pFileCleanupList->Cleanup(directory);
+}
 
-      system(tmp);
-   }
-}/* end PreserveModel() */
-
-/******************************************************************************
+/**************************************************************************************************************************************************************
  default CTOR
-******************************************************************************/
-Model::Model(void)
-{
-   FilePair * pFilePair;
-   char * line;
-   char tmp1[DEF_STR_SZ];
-   char tmp2[DEF_STR_SZ];
-   char tmp3[DEF_STR_SZ];   
-   FILE * pInFile;
-   int id;
-   int i;
-   int j;
-   bool quoteWrap; //if true, then executable must be wrapped in quotes
+**************************************************************************************************************************************************************/
+Model::Model() {
 
-   RegisterModelPtr(this);
+    RegisterModelPtr(this);
 
-   IroncladString inFileName = GetInFileName();
-   UnmoveableString pDirName = GetExeDirName();
+    // Get the current directory and the input filename
+    const std::string inFileName = GetInFileName();
+    UnmoveableString exeDirName = GetExeDirName();
 
-   strcpy(m_DirPrefix, ".");
-   m_pParameterCorrection = NULL;
-   m_pDecision = NULL;
-   m_ExecCmd = NULL;
-   m_SaveCmd = NULL;
-   m_PreserveCmd = NULL;
-   m_bSave = false;
-   m_pParamGroup = NULL;
-   m_pObsGroup = NULL;
-   m_FileList = NULL;
-   m_DbaseList = NULL;
-   m_pFileCleanupList = NULL;
-   m_Counter = 0;
-   m_Precision = 6;
-   m_pObjFunc = NULL;
-   m_ObjFuncId = OBJ_FUNC_WSSE;
-   m_bMultiObjProblem = false;
-   m_CurMultiObjF = NULL;
-   m_bCheckGlobalSens = false;
-   m_bPreserveModelOutput = false;
-   m_bUseSurrogates = false;
-   m_CurObjFuncVal = 0.00;
-   m_bWarmStart = false;
-   m_bCaching = false;
-   m_bDiskless = false;
-   m_NumCacheHits = 0;
-   m_firstCall = true;
+#ifdef _WIN32
+    m_pFileCleanupList = std::make_unique<FileList>("Ostrich.exe");
+#else
+    m_pFileCleanupList = std::make_unique<FileList>("Ostrich");
+#endif
 
-   #ifdef _WIN32
-      m_pFileCleanupList = new FileList("Ostrich.exe");
-   #else
-      m_pFileCleanupList = new FileList("Ostrich");
-   #endif
-   
-   pInFile = fopen(inFileName, "r");
-   if(pInFile == NULL)
-   {
-      FileOpenFailure("Model::CTOR", inFileName);
-   }/* end if() */
+    // Read the input file into memory
+    ConfigFile config(inFileName, "Model::CTOR");
 
-   //check for critical entries, entries which have no reasonable defaults
-   FindToken(pInFile, "BeginFilePairs", inFileName);
-   FindToken(pInFile, "EndFilePairs", inFileName);
-   rewind(pInFile);
-   FindToken(pInFile, "ModelExecutable", inFileName);   
+    /*
+    --------------------------------------------------------------------------------------------------------------------------
+    Check for critical entries, entries which have no reasonable defaults
+    --------------------------------------------------------------------------------------------------------------------------
+    */
+    config.Find("BeginFilePairs");
+    config.Find("EndFilePairs");
+    config.Rewind();
+    config.Find("ModelExecutable");
 
-   /*
-   -------------------------------------------------------------
-   Read in and create the directory from which the model will be 
-   run.
-   -------------------------------------------------------------
-   */
-   rewind(pInFile);
-   if((CheckToken(pInFile, "ModelSubdir", inFileName) == true) ||
-      (CheckToken(pInFile, "ModelSubDir", inFileName) == true))
-   {  
-       line = GetCurDataLine(); 
-       MyTrim(line);       
-       if(strlen(line) < 12)
-       { 
-          LogError(ERR_IN_PARSE, "Bad ModelSubdir");
-          ExitProgram(1);
-       }       
-       strcpy(tmp1, &line[11]);
-       //strip whitespace
-       MyTrim(tmp1);
-       //strip quotes
-       if(tmp1[0] == '"'){ tmp1[0] = ' ';}
-       if(tmp1[strlen(tmp1)-1] == '"'){ tmp1[strlen(tmp1)-1] = ' ';}
-       MyTrim(tmp1);
-       strcpy(pDirName, tmp1);
-       strcpy(m_DirPrefix, tmp1);
-   }
+    /*
+    --------------------------------------------------------------------------------------------------------------------------
+    Read in and create the directory from which the model will be run.
+    --------------------------------------------------------------------------------------------------------------------------
+    */
+    config.Rewind();
+    std::optional<std::string> subdirLine = config.Check("ModelSubdir");
+    if (!subdirLine) { subdirLine = config.Check("ModelSubDir"); }
 
-   if(pDirName[0] != '.')
-   {
-      MPI_Comm_rank(MPI_COMM_WORLD, &id);
-      sprintf(tmp1, "%d", id);
-      strcat(pDirName, tmp1);      
-      sprintf(tmp1, "mkdir %s", pDirName);
-      system(tmp1);      
-   }/* end if() */
-
-   /*
-   -------------------------------------------
-   Read in the model executable, modifying so 
-   that output is redirected to a file. Also, 
-   copy the executable file to the directory 
-   of execution.
-   -------------------------------------------
-   */
-   rewind(pInFile);
-   FindToken(pInFile, "ModelExecutable", inFileName);
-   line = GetCurDataLine();
-   //line format = 'ModelExecutable   <var>'
-   /*--------------------------------------------------------
-   Read in executable, taking care to preserve full path, 
-   even in the presence of long and space-separated filenames.
-   --------------------------------------------------------*/   
-   i = ExtractString(line, tmp2);
-   i = ValidateExtraction(i, 1, 1, "Model()");
-   i = ExtractFileName(&(line[i]), tmp1);
-
-   //must wrap in quotes if there is whitespace in the execuable path
-   quoteWrap = false;
-   j = (int)strlen(tmp1);
-   for(i = 0; i < j; i++){ if(tmp1[i] == ' ') {quoteWrap = true;}}     
-   if(quoteWrap == true) { tmp1[j++] = '"';}
-   tmp1[j] = (char)NULL;   
-   if(quoteWrap == true) 
-   { 
-      MyStrRev(tmp1);
-      tmp1[j++] = '"';
-      tmp1[j] = (char)NULL;
-      MyStrRev(tmp1);
-   }
-
-   /*-------------------------------------------------------------------------------------------
-   Check to see if the model is internal. If it is, it will be a function call and end in a '()'
-   --------------------------------------------------------------------------------------------*/
-   if((strlen(tmp1) > 1) && (tmp1[strlen(tmp1)-2] == '(' ) && (tmp1[strlen(tmp1)-1] == ')' ))
-   {
-      m_InternalModel = true;
-   }
-   else
-   {
-      m_InternalModel = false;
-   }
-
-   /*------------------------------------------------------------------------------------------
-   Extract executable file name from rest of path and save it. This is so that Ostrich can 
-   cleanup after itself when copying files around.
-   ------------------------------------------------------------------------------------------*/
-   if(m_InternalModel == false)
-   {
-      j = 0;
-      for(i = (int)(strlen(tmp1))-1; i > 0; i--)
-      {
-         if((tmp1[i] != '\\') && (tmp1[i] != '/'))
-         {
-            tmp2[j] = tmp1[i];
-            j++;
-         }
-         else
-         {
-            if(quoteWrap == true)
-            {
-               tmp2[j] = '"';
-               j++;
-            }
-            tmp2[j] = (char)NULL;
-            MyStrRev(tmp2);
-            m_pFileCleanupList->Insert(tmp2);
-            break;
-         }
-      }
-   }/* end if() */
-
-   if((pDirName[0] != '.') && (m_InternalModel == false))
-   {      
-      #ifdef _WIN32
-         sprintf(tmp2, "copy %s %s", tmp1, pDirName);
-      #else
-         sprintf(tmp2, "cp %s %s", tmp1, pDirName);
-      #endif
-      system(tmp2);
-   } /* end if() */
-
-   if(m_InternalModel == false)
-   {
-      //make sure the executable exists
-      strcpy(tmp2, tmp1);
-
-      if(tmp2[0] == '"')
-      {
-         tmp2[0] = ' ';
-         tmp2[strlen(tmp2)-1] = ' ';
-         MyTrim(tmp2);
-      }
-      if(MY_ACCESS(tmp2, 0 ) == -1)
-      {
-         LogError(ERR_FILE_IO, tmp1);
-         ExitProgram(1);
-      }
-
-      #ifdef _WIN32 //windows version
-         strcat(tmp1, " > ");
-         strcat(tmp1, GetOstExeOut());
-      #else //Linux (bash, dash, csh)
-         strcpy(tmp2, tmp1);
-         // '>&' redircts both output and error
-         strcat(tmp2, " > ");
-         strcat(tmp2, GetOstExeOut());
-         strcat(tmp2, " 2>&1"); 
-         strcpy(tmp1, tmp2);
-      #endif
-   }
-   SetCmdToExecModel(tmp1);
-
-   /*
-   --------------------------------------------------------
-   Read in the 'File Pairs': a set of template files and 
-   their model equivalents.
-   --------------------------------------------------------
-   */
-   rewind(pInFile);
-   FindToken(pInFile, "BeginFilePairs", inFileName);
-   line = GetNxtDataLine(pInFile, inFileName);
-   while(strstr(line, "EndFilePairs") == NULL)
-   {      
-      if((strstr(line, ";") == NULL) && (strstr(line, "\t") == NULL))
-      {
-         LogError(ERR_FILE_IO, "Model::CTOR(): missing separator (;) in file pair.");
-      }/* end if() */
-
-      /*--------------------------------------------------------
-      Read in file pairs, taking care to preserve full path, 
-      even in the presence of long and space-separated filenames.
-      --------------------------------------------------------*/
-      //first file in pair.....
-      i = ExtractFileName(line, tmp1);
-      i = ExtractFileName(&(line[i]), tmp2);
-
-      if(pDirName[0] != '.')
-      {
-         strcpy(tmp3, pDirName);
-         #ifdef _WIN32
-            strcat(tmp3, "\\");
-         #else
-            strcat(tmp3, "/");
-         #endif
-         strcat(tmp3, tmp2);
-         strcpy(tmp2, tmp3);
-      }/* end if() */
-      NEW_PRINT("FilePair", 1);
-      pFilePair = new FilePair(tmp1, tmp2);
-      MEM_CHECK(pFilePair);
-
-      AddFilePair(pFilePair);
-
-      line = GetNxtDataLine(pInFile, inFileName);
-   }/* end while() */
-
-   /*
-   --------------------------------------------------------------------
-   Read in any extra model files, these will need to be copied to the 
-   model subdirectory.
-   --------------------------------------------------------------------
-   */
-   rewind(pInFile);
-   if(CheckToken(pInFile, "BeginExtraFiles", inFileName) == true)
-   {
-      //make sure end token exists
-      FindToken(pInFile, "EndExtraFiles", inFileName);
-      rewind(pInFile);
-      FindToken(pInFile, "BeginExtraFiles", inFileName);
-
-      line = GetNxtDataLine(pInFile, inFileName);
-      while(strstr(line, "EndExtraFiles") == NULL)
-      {
-         //extra file
-         ExtractFileName(line, tmp1);
-
-         // add to cleanup list
-         m_pFileCleanupList->Insert(tmp1);
-
-         // Move the file
-         if(pDirName[0] != '.') {
-             // Construct the worker path 
-             std::filesystem::path workerPath = std::filesystem::current_path() /= std::string(pDirName);
-             workerPath /= tmp1;
-
-             // Construct the path to the source file
-             std::filesystem::path sourcePath = std::filesystem::current_path() /= tmp1;
-
-            // Copy the file from the source to the worker path
-             std::filesystem::copy_file(sourcePath, workerPath);
-               
-         }/* end if() */
-
-         line = GetNxtDataLine(pInFile, inFileName);
-      }/* end while() */
-   }/* end if() */
-
-   /*
-   --------------------------------------------------------------------
-   Read in any extra model folders, these will need to be copied (along
-   with their contects) to the model subdirectory.
-   --------------------------------------------------------------------
-   */
-   rewind(pInFile);
-   if(CheckToken(pInFile, "BeginExtraDirs", inFileName) == true)
-   {
-      //make sure end token exists
-      FindToken(pInFile, "EndExtraDirs", inFileName);
-      rewind(pInFile);
-      FindToken(pInFile, "BeginExtraDirs", inFileName);
-
-      line = GetNxtDataLine(pInFile, inFileName);
-      while(strcmp(line, "EndExtraDirs") != 0)
-      {
-         //extra dir
-         ExtractFileName(line, tmp1);
-
-         // Move all entries in the directory
-         if(pDirName[0] != '.') {
-             // Construct the worker path 
-             std::filesystem::path workerPath = std::filesystem::current_path() /= std::string(pDirName);
-             workerPath /= tmp1;
-
-             if (~std::filesystem::exists(workerPath)) {
-                 std::filesystem::create_directories(workerPath);
-             }
-
-             // Construct the path to the source source
-             std::filesystem::path sourcePath = std::filesystem::current_path() /= tmp1;
-
-             // Copy the files
-             std::filesystem::copy(sourcePath, workerPath, std::filesystem::copy_options::recursive);
-
-             // Get a list of files in the source directory
-             std::vector<std::string> sourceFiles;
-             for (const auto& entry : std::filesystem::recursive_directory_iterator(sourcePath)) {
-                 if (!std::filesystem::is_directory(entry.path())) {
-                     std::filesystem::path partialPath = entry.path().lexically_relative(std::filesystem::current_path());
-                     sourceFiles.push_back(partialPath.string());
-                 }
-             }
-
-             // Add files within the directory to the cleanup list
-             for (int entry=0; entry < sourceFiles.size(); entry++) {
-                 m_pFileCleanupList->Insert(&sourceFiles[entry][0]);             
-             }
-
-         }/* end if() */
-
-         line = GetNxtDataLine(pInFile, inFileName);
-      }/* end while() */
-   }/* end if() */
-
-   /*
-   --------------------------------------------------------------------
-   Read in diskless model
-   --------------------------------------------------------------------
-   */   
-   rewind(pInFile);
-   if(CheckToken(pInFile, "DisklessModel", inFileName) == true)
-   {
-      line = GetCurDataLine();
-      sscanf(line, "%s %s", tmp1, tmp2);
-      MyStrLwr(tmp2);
-      if(strncmp(tmp2, "yes", 3) == 0) {m_bDiskless = true;}
-   }/* end if() */
-
-   /*
-   -------------------------------------------
-   Read in the name of the batch file to run
-   whenever a new 'best' solution is found.
-   -------------------------------------------
-   */
-   rewind(pInFile);
-   if(CheckToken(pInFile, "PreserveBestModel", inFileName) == true)
-   {
-      line = GetCurDataLine();
-      //line format = 'PreserveBestModel   <var>'
-      /*--------------------------------------------------------
-      Read in executable, taking care to preserve full path, 
-      even in the presence of long and space-separated filenames.
-      --------------------------------------------------------*/   
-      i = ExtractString(line, tmp2);
-      i = ValidateExtraction(i, 1, 1, "Model()");
-      i = ExtractFileName(&(line[i]), tmp1);
-
-      //must wrap in quotes if there is whitespace in the execuable path
-      quoteWrap = false;
-      j = (int)strlen(tmp1);
-      for(i = 0; i < j; i++){ if(tmp1[i] == ' ') {quoteWrap = true;}}     
-      if(quoteWrap == true) { tmp1[j++] = '"';}
-      tmp1[j] = (char)NULL;   
-      if(quoteWrap == true) 
-      { 
-         MyStrRev(tmp1);
-         tmp1[j++] = '"';
-         tmp1[j] = (char)NULL;
-         MyStrRev(tmp1);
-      }
-
-      if(pDirName[0] != '.')
-      {
-         #ifdef _WIN32
-            sprintf(tmp2, "copy %s %s", tmp1, pDirName);
-         #else
-            sprintf(tmp2, "cp %s %s", tmp1, pDirName);
-         #endif
-         system(tmp2);
-      } /* end if() */
-
-      //make sure the executable exists
-      strcpy(tmp2, tmp1);
-
-      if(tmp2[0] == '"')
-      {
-         tmp2[0] = ' ';
-         tmp2[strlen(tmp2)-1] = ' ';
-         MyTrim(tmp2);
-      }
-      if(MY_ACCESS(tmp2, 0 ) == -1)
-      {
-         sprintf(tmp1, "File for saving best solution (|%s|) not found", tmp2);
-         LogError(ERR_FILE_IO, tmp1);
-         ExitProgram(1);
-      }
-
-      #ifdef _WIN32 //windows version
-         strcat(tmp1, " > OstSaveOut.txt");
-      #else //Linux (bash, dash, and csh)
-         strcpy(tmp2, tmp1);
-         // '>&' redircts both output and error
-         strcat(tmp2, " > OstSaveOut.txt 2>&1"); 
-         strcpy(tmp1, tmp2);
-      #endif
-      m_bSave = true;
-      m_SaveCmd = new char[(int)strlen(tmp1) + 1];
-      strcpy(m_SaveCmd, tmp1);
-   }/* end if(PreserveBestModel) */
-
-   /*
-   --------------------------------------------------------------------
-   Check for alternate objective function (default is WSSE)
-   --------------------------------------------------------------------
-   */   
-   rewind(pInFile);
-   if(CheckToken(pInFile, "ObjectiveFunction", inFileName) == true)
-   {
-      line = GetCurDataLine();
-      sscanf(line, "%s %s", tmp1, tmp2);
-      MyStrLwr(tmp2);
-      if(strstr(tmp2, "user") != NULL) {m_ObjFuncId = OBJ_FUNC_USER;}
-      else if(strstr(tmp2, "sawe") != NULL) {m_ObjFuncId = OBJ_FUNC_SAWE;}
-      else if(strstr(tmp2, "wsse") != NULL) {m_ObjFuncId = OBJ_FUNC_WSSE;}
-      else if(strstr(tmp2, "pato") != NULL) {m_ObjFuncId = OBJ_FUNC_PATO;}
-      else if(strstr(tmp2, "gcop") != NULL) {m_ObjFuncId = OBJ_FUNC_GCOP;}
-   } /* end if() */
-
-   /*
-   --------------------------------------------------------------------
-   Read in flag to check sensitivities
-   --------------------------------------------------------------------
-   */   
-   rewind(pInFile);
-   if(CheckToken(pInFile, "CheckSensitivities", inFileName) == true)
-   {   
-      line = GetCurDataLine();
-      sscanf(line, "%s %s", tmp1, tmp2);
-      MyStrLwr(tmp2);
-      if(strncmp(tmp2, "yes", 3) == 0) {m_bCheckGlobalSens = true;}
-   }/* end if() */
-
-   /*
-   --------------------------------------------------------------------
-   Read in flag to use surrogate models
-   --------------------------------------------------------------------
-   */   
-   rewind(pInFile);
-   if(CheckToken(pInFile, "SurrogateApproach", inFileName) == true)
-   {   
-      line = GetCurDataLine();
-      sscanf(line, "%s %s", tmp1, tmp2);
-      MyStrLwr(tmp2);
-      if(strncmp(tmp2, "yes", 3) == 0) {m_bUseSurrogates = true;}
-   }/* end if() */
-
-   /*
-   --------------------------------------------------------------------
-   Read in flag to use SuperMUSE
-   --------------------------------------------------------------------
-   */   
-   rewind(pInFile);
-   bool bSMUSE = false;
-   if(CheckToken(pInFile, "SuperMUSE", inFileName) == true)
-   {  
-      line = GetCurDataLine(); 
-      sscanf(line, "%s %s", tmp1, tmp2);
-      MyStrLwr(tmp2);
-      if(strncmp(tmp2, "yes", 3) == 0) 
-      {
-         EnableSuperMUSE();
-         InitSuperMUSE(pInFile, (ModelABC *)this);
-         bSMUSE = true;
-      }
-   }/* end if() */
-
-   /*
-   --------------------------------------------------------------------
-   Read in flag to preserve model output files. This only applies if
-   a model subdirectory is used.
-   --------------------------------------------------------------------
-   */   
-   rewind(pInFile);
-   if(CheckToken(pInFile, "PreserveModelOutput", inFileName) == true)
-   {  
-      line = GetCurDataLine(); 
-      sscanf(line, "%s %s", tmp1, tmp2);
-      MyStrLwr(tmp2);
-      MyTrim(tmp2);
-      if(strcmp(tmp2, "yes") == 0) 
-      {
-         m_bPreserveModelOutput = true;
-      }
-      else if(strcmp(tmp2, "no") == 0) 
-      {
-         m_bPreserveModelOutput = false;
-      }
-      else //a valid PreserveModelOutput script?
-      {
-         //line format = 'PreserveModelOutput  <var>'
-         /*--------------------------------------------------------
-         Read in executable, taking care to preserve full path, 
-         even in the presence of long and space-separated filenames.
-         --------------------------------------------------------*/   
-         i = ExtractString(line, tmp2);
-         i = ValidateExtraction(i, 1, 1, "Model()");
-         i = ExtractFileName(&(line[i]), tmp1);
-
-         //must wrap in quotes if there is whitespace in the execuable path
-         quoteWrap = false;
-         j = (int)strlen(tmp1);
-         for(i = 0; i < j; i++){ if(tmp1[i] == ' ') {quoteWrap = true;}}     
-         if(quoteWrap == true) { tmp1[j++] = '"';}
-         tmp1[j] = (char)NULL;   
-         if(quoteWrap == true) 
-         { 
-            MyStrRev(tmp1);
-            tmp1[j++] = '"';
-            tmp1[j] = (char)NULL;
-            MyStrRev(tmp1);
-         }
-
-         //stage to workdir if needed
-         if(pDirName[0] != '.')
-         {
-            #ifdef _WIN32
-               sprintf(tmp2, "copy %s %s", tmp1, pDirName);
-            #else
-               sprintf(tmp2, "cp %s %s", tmp1, pDirName);
-            #endif
-            system(tmp2);
-         } /* end if() */
-
-         //make sure the executable exists
-         strcpy(tmp2, tmp1);
-
-         if(tmp2[0] == '"')
-         {
-            tmp2[0] = ' ';
-            tmp2[strlen(tmp2)-1] = ' ';
-            MyTrim(tmp2);
-         }
-         if(MY_ACCESS(tmp2, 0 ) == -1)
-         {
-            sprintf(tmp1, "File for preserving model output (|%s|) not found", tmp2);
-            LogError(ERR_FILE_IO, tmp1);
+    if (subdirLine) {
+        // The directory follows the 11 character token
+        const std::string line = Trimmed(*subdirLine);
+        if (line.size() < 12) {
+            LogError(ERR_IN_PARSE, "Bad ModelSubdir");
             ExitProgram(1);
-         }
+        }
+        std::string subdir = Trimmed(std::string_view(line).substr(11));
 
-         m_bPreserveModelOutput = true;
-         m_PreserveCmd = new char[(int)strlen(tmp1) + 1];
-         strcpy(m_PreserveCmd, tmp1);
-      } /* end else() */
-   }/* end if() */
+        // Strip surrounding quotes
+        if (subdir.starts_with('"')) { subdir.erase(0, 1); }
+        if (subdir.ends_with('"')) { subdir.pop_back(); }
+        m_DirPrefix = Trimmed(subdir);
+    }
 
-   /*
-   --------------------------------------------------------------------
-   Read in warm start flag. This only applies if we want to restart
-   Ostrich from a previously aborted or interrupted run in which
-   the OstModel0.txt file has been preserved.
-   --------------------------------------------------------------------
-   */   
-   rewind(pInFile);
-   if(CheckToken(pInFile, "OstrichWarmStart", inFileName) == true)
-   {  
-      line = GetCurDataLine(); 
-      sscanf(line, "%s %s", tmp1, tmp2);
-      MyStrLwr(tmp2);
-      if(strncmp(tmp2, "yes", 3) == 0) 
-      {
-         printf("Warm Start has been activated\n");
-         printf("Ostrich will resume a pervious search.\n");
-         m_bWarmStart = true;
-         RestoreRandomSeed();
-      }
-   }/* end if() */
+    // The directory of this processor is the prefix followed by the processor rank
+    std::string modelDir = ".";
+    if (!m_DirPrefix.starts_with('.')) {
+        modelDir = m_DirPrefix + std::to_string(ProcessorRank());
+        std::error_code ignored;
+        std::filesystem::create_directories(modelDir, ignored);
+    }
 
-   /*
-   --------------------------------------------------------------------
-   Read in caching flag. This only applies if we want to search the
-   history of model evaluations (stored in OstModel0.txt) prior to
-   running the model. If the candidate solution has already been
-   evaluated, it will be found in the cache and so we won't have to
-   run the model.
-   --------------------------------------------------------------------
-   */   
-   rewind(pInFile);
-   if(CheckToken(pInFile, "OstrichCaching", inFileName) == true)
-   {  
-      line = GetCurDataLine(); 
-      sscanf(line, "%s %s", tmp1, tmp2);
-      MyStrLwr(tmp2);
-      if(strncmp(tmp2, "yes", 3) == 0) 
-      {
-         m_bCaching = true;
-      }
-   }/* end if() */
+    // Store into the shared executable directory buffer
+    const std::size_t count = modelDir.copy(exeDirName, DEF_STR_SZ - 1);
+    exeDirName[count] = '\0';
+    const bool bSubdir = !modelDir.starts_with('.');
 
-   /*
-   --------------------------------------------------------------------
-   Read in number of digits of precision in I/O.
-   --------------------------------------------------------------------
-   */   
-   rewind(pInFile);
-   if(CheckToken(pInFile, "NumDigitsOfPrecision", inFileName) == true)
-   {  
-      line = GetCurDataLine(); 
-      sscanf(line, "%s %d", tmp1, &m_Precision);
-      if((m_Precision < 1) || (m_Precision > 32)) 
-      {
-         LogError(ERR_FILE_IO, "Invalid precision setting - defaulting to 6 digits.");
-         m_Precision = 6;
-      }
-   }/* end if() */
+    /*
+    --------------------------------------------------------------------------------------------------------------------------
+    Read in the model executable, modifying so that output is redirected to a file. Also, copy the executable file to the
+    directory of execution.
+    --------------------------------------------------------------------------------------------------------------------------
+    */
+    config.Rewind();
+    std::string command = CommandAfterToken(config.Find("ModelExecutable"));
 
-   /*
-   --------------------------------------------------------------------
-   Read in telescoping strategy, if any.
-   --------------------------------------------------------------------
-   */
-   char tscp[DEF_STR_SZ];
-   rewind(pInFile);
-   if(CheckToken(pInFile, "TelescopingStrategy", inFileName) == true)
-   {  
-      line = GetCurDataLine(); 
-      sscanf(line, "%s %s", tmp1, tscp);
+    // An internal model is a function call and ends in '()'
+    m_InternalModel = command.ends_with("()");
 
-      MyStrLwr(tscp);
-      if(strcmp(tscp, "convex-power")    == 0) m_Telescope = TSCOPE_PVEX;
-      if(strcmp(tscp, "convex")          == 0) m_Telescope = TSCOPE_CVEX;
-      if(strcmp(tscp, "linear")          == 0) m_Telescope = TSCOPE_LINR;
-      if(strcmp(tscp, "concave")         == 0) m_Telescope = TSCOPE_CAVE;
-      if(strcmp(tscp, "delayed-concave") == 0) m_Telescope = TSCOPE_DCVE;
-   }/* end if() */
+    if (!m_InternalModel) {
+        // Save the executable file name (without its path) so Ostrich can cleanup after itself when copying files around. The closing quote of a
+        // quoted path is kept, and the opening quote restored.
+        const std::size_t separator = command.find_last_of("\\/");
+        if (separator != std::string::npos && separator > 0) {
+            std::string fileName = command.substr(separator + 1);
+            if (command.starts_with('"')) { fileName.insert(0, 1, '"'); }
+            m_pFileCleanupList->Insert(fileName.c_str());
+        }
 
-   /*
-   --------------------------------------------------------------------
-   Read in BoxCox transformation, if any.
-   --------------------------------------------------------------------
-   */
-   char boxcox[DEF_STR_SZ];
-   bool bBoxCox = false;
-   double boxCoxValue=1.00;
-   rewind(pInFile);
-   if(CheckToken(pInFile, "BoxCoxTransformation", inFileName) == true)
-   {  
-      line = GetCurDataLine(); 
-      sscanf(line, "%s %s", tmp1, boxcox);
-      MyStrLwr(boxcox);
-      if(strcmp(boxcox, "extract") == 0)
-      {
-         boxCoxValue = ExtractBoxCoxValue();
-      }
-      else
-      {
-         boxCoxValue = atof(boxcox);
-      }
-      bBoxCox = true;
-   }/* end if() */
+        // Copy the executable to the model subdirectory, then make sure it exists
+        if (bSubdir) { StageToDirectory(command, modelDir); }
+        RequireFile(command, "");
 
-   fclose(pInFile);
+        // Redirect the output of the model
+        command += std::format(" > {}{}", GetOstExeOut(), kRedirectErrors);
+    }
+    m_ExecCmd = command;
 
-   if(bSMUSE) CleanSuperMUSE();
+    /*
+    --------------------------------------------------------------------------------------------------------------------------
+    Read in the 'File Pairs': a set of template files and their model equivalents.
+    --------------------------------------------------------------------------------------------------------------------------
+    */
+    config.Rewind();
+    config.Find("BeginFilePairs");
+    for (std::string line = config.Next(); !Contains(line, "EndFilePairs"); line = config.Next()) {
+        if (!Contains(line, ";") && !Contains(line, "\t")) {
+            LogError(ERR_FILE_IO, "Model::CTOR(): missing separator (;) in file pair.");
+        }
 
-   /*
-   --------------------------------------------------------
-   Read in database conversion information.
-   --------------------------------------------------------
-   */
-	DatabaseABC * access_DbaseList = new AccessConverter();
-   DatabaseABC * netcdf_DbaseList = new NetCDFConverter();
-	MEM_CHECK(access_DbaseList);
-	MEM_CHECK(netcdf_DbaseList);
-	if(access_DbaseList->ReadFromFile())
-   {
-		NEW_PRINT("AccessConverter", 1);
-		m_DbaseList = access_DbaseList;
-      delete netcdf_DbaseList;
-		netcdf_DbaseList = NULL;
-   }
-	else if(netcdf_DbaseList->ReadFromFile())
-	{
-		NEW_PRINT("NetCDFConverter", 1);
-		m_DbaseList = netcdf_DbaseList;
-		delete access_DbaseList;
-		access_DbaseList = NULL;
-	}
+        // Template file, then model input file (in the model subdirectory, if one is used)
+        std::size_t pos = 0;
+        const std::string templateName = NextFileName(line, pos);
+        std::string modelName = NextFileName(line, pos);
+        if (bSubdir) { modelName = (std::filesystem::path(modelDir) / modelName).string(); }
 
-   NEW_PRINT("ParameterGroup", 1);
-   m_pParamGroup = new ParameterGroup(true);
-   MEM_CHECK(m_pParamGroup);
+        NEW_PRINT("FilePair", 1);
+        FilePair* pFilePair = new FilePair(templateName.c_str(), modelName.c_str());
+        MEM_CHECK(pFilePair);
+        AddFilePair(pFilePair);
+    }
 
-   //check bounds on parameter group
-   m_pParamGroup->CheckBounds();
+    /*
+    --------------------------------------------------------------------------------------------------------------------------
+    Read in any extra model files, these will need to be copied to the model subdirectory.
+    --------------------------------------------------------------------------------------------------------------------------
+    */
+    config.Rewind();
+    if (config.Check("BeginExtraFiles")) {
+        // Make sure the end token exists
+        config.Find("EndExtraFiles");
+        config.Rewind();
+        config.Find("BeginExtraFiles");
 
-   if((m_ObjFuncId == OBJ_FUNC_WSSE) || (m_ObjFuncId == OBJ_FUNC_SAWE))
-   {
-      NEW_PRINT("ObservationGroup", 1);
-      m_pObsGroup = new ObservationGroup();
-      MEM_CHECK(m_pObsGroup);
-   }/* end if() */   
+        for (std::string line = config.Next(); !Contains(line, "EndExtraFiles"); line = config.Next()) {
+            // Extra file, added to the cleanup list
+            std::size_t pos = 0;
+            const std::string extraFile = NextFileName(line, pos);
+            m_pFileCleanupList->Insert(extraFile.c_str());
 
-   //setup the objective function
-   if(m_ObjFuncId == OBJ_FUNC_WSSE)
-   { 
-      NEW_PRINT("WSSE", 1);
-      m_pObjFunc = new WSSE(m_pObsGroup, bBoxCox, boxCoxValue);
-   }
-   else if(m_ObjFuncId == OBJ_FUNC_SAWE)
-   { 
-      NEW_PRINT("SAWE", 1);
-      m_pObjFunc = new SAWE(m_pObsGroup);
-   }
-   else if(m_ObjFuncId == OBJ_FUNC_PATO)
-   { 
-      NEW_PRINT("PATO", 1);
-      m_pObjFunc = new PATO(m_pParamGroup);
-   }
-   else if(m_ObjFuncId == OBJ_FUNC_GCOP)
-   { 
-      NEW_PRINT("GCOP", 1);
-      m_pObjFunc = new GCOP(m_pParamGroup);
-   }
-   else /* OBJ_FUNC_USER) */ 
-   { 
-      NEW_PRINT("USER", 1);
-      m_pObjFunc = new UserObjFunc(GetOstExeOut());
-   }
-   MEM_CHECK(m_pObjFunc);
+            // Copy the file into the model subdirectory
+            if (bSubdir) {
+                const std::filesystem::path currentPath = std::filesystem::current_path();
+                std::filesystem::copy_file(currentPath / extraFile, currentPath / modelDir / extraFile, std::filesystem::copy_options::overwrite_existing);
+            }
+        }
+    }
 
-   if(m_pObjFunc->CalcMultiObjFunc(NULL, -1) > 1)
-   {
-      m_bMultiObjProblem = true;
-   }
+    /*
+    --------------------------------------------------------------------------------------------------------------------------
+    Read in any extra model folders, these will need to be copied (along with their contents) to the model subdirectory.
+    --------------------------------------------------------------------------------------------------------------------------
+    */
+    config.Rewind();
+    if (config.Check("BeginExtraDirs")) {
+        // Make sure the end token exists
+        config.Find("EndExtraDirs");
+        config.Rewind();
+        config.Find("BeginExtraDirs");
 
-   /*-----------------------------------------------------------------------
-   Read in special parameters.
-   ------------------------------------------------------------------------*/
-   //m_pParamGroup->InitSpecialParams(inFileName);
+        for (std::string line = config.Next(); line != "EndExtraDirs"; line = config.Next()) {
+            // Extra dir
+            std::size_t pos = 0;
+            const std::string extraDir = NextFileName(line, pos);
 
-   /*-----------------------------------------------------------------------
-   Check template files against parameters, each parameter should appear in
-   at least one template file or at least one database entry.
-   ------------------------------------------------------------------------*/
-   //m_pParamGroup->CheckTemplateFiles(m_FileList);
-   //m_pParamGroup->CheckDbaseFiles(m_DbaseList);
+            // Copy the directory contents only when running in a model subdirectory
+            if (bSubdir) {
+                const std::filesystem::path currentPath = std::filesystem::current_path();
+                const std::filesystem::path sourcePath = currentPath / extraDir;
+                const std::filesystem::path workerPath = currentPath / modelDir / extraDir;
+                std::filesystem::create_directories(workerPath);
+                std::filesystem::copy(sourcePath, workerPath, std::filesystem::copy_options::recursive | std::filesystem::copy_options::overwrite_existing);
 
-   /*-----------------------------------------------------------------------
-   Check parameters for uniqueness, each parameter should be unique and 
-   should not be a substring of another parameter.
-   ------------------------------------------------------------------------*/
-   //m_pParamGroup->CheckMnemonics();
+                // Add every file within the directory (relative to the current directory) to the cleanup list
+                for (const auto& entry : std::filesystem::recursive_directory_iterator(sourcePath)) {
+                    if (!entry.is_directory()) {
+                        m_pFileCleanupList->Insert(entry.path().lexically_relative(currentPath).string().c_str());
+                    }
+                }
+            }
+        }
+    }
 
-   /*-----------------------------------------------------------------------
-   Initialize surrogate models, if the surrogate-based approach is enabled.
-   ------------------------------------------------------------------------*/
-   if(m_bUseSurrogates == true)
-   {
-      m_pDecision = new DecisionModule((ModelABC *)this);
-   }
+    /*
+    --------------------------------------------------------------------------------------------------------------------------
+    Read in diskless model
+    --------------------------------------------------------------------------------------------------------------------------
+    */
+    config.Rewind();
+    if (const std::optional<std::string> line = config.Check("DisklessModel")) {
+        if (IsYes(*line)) { m_bDiskless = true; }
+    }
 
-   CheckGlobalSensitivity();
-   
-   pInFile = fopen(inFileName, "r");
-   if(pInFile == NULL)
-   {
-      FileOpenFailure("Model::CTOR", inFileName);
-   }/* end if() */
-   if(CheckToken(pInFile, "BeginParameterCorrection", inFileName) == true)
-   {
-      m_pParameterCorrection = new ParameterCorrection(m_pParamGroup);
-   }/* end if() */
-   fclose(pInFile);
+    /*
+    --------------------------------------------------------------------------------------------------------------------------
+    Read in the name of the batch file to run whenever a new 'best' solution is found.
+    --------------------------------------------------------------------------------------------------------------------------
+    */
+    config.Rewind();
+    if (const std::optional<std::string> line = config.Check("PreserveBestModel")) {
+        //line format = 'PreserveBestModel   <var>'
+        const std::string script = CommandAfterToken(*line);
+        if (bSubdir) { StageToDirectory(script, modelDir); }
+        RequireFile(script, "saving best solution");
 
-   IncCtorCount();
+        m_bSave = true;
+        m_SaveCmd = std::format("{} > OstSaveOut.txt{}", script, kRedirectErrors);
+    }
+
+    /*
+    --------------------------------------------------------------------------------------------------------------------------
+    Check for alternate objective function (default is WSSE)
+    --------------------------------------------------------------------------------------------------------------------------
+    */
+    config.Rewind();
+    if (const std::optional<std::string> line = config.Check("ObjectiveFunction")) {
+        const std::string name = ToLower(Field(*line, 1));
+        if (Contains(name, "user")) { m_ObjFuncId = OBJ_FUNC_USER; }
+        else if (Contains(name, "sawe")) { m_ObjFuncId = OBJ_FUNC_SAWE; }
+        else if (Contains(name, "wsse")) { m_ObjFuncId = OBJ_FUNC_WSSE; }
+        else if (Contains(name, "pato")) { m_ObjFuncId = OBJ_FUNC_PATO; }
+        else if (Contains(name, "gcop")) { m_ObjFuncId = OBJ_FUNC_GCOP; }
+    }
+
+    /*
+    --------------------------------------------------------------------------------------------------------------------------
+    Read in flags to check sensitivities and to use surrogate models
+    --------------------------------------------------------------------------------------------------------------------------
+    */
+    config.Rewind();
+    if (const std::optional<std::string> line = config.Check("CheckSensitivities")) {
+        if (IsYes(*line)) { m_bCheckGlobalSens = true; }
+    }
+
+    config.Rewind();
+    if (const std::optional<std::string> line = config.Check("SurrogateApproach")) {
+        if (IsYes(*line)) { m_bUseSurrogates = true; }
+    }
+
+    /*
+    --------------------------------------------------------------------------------------------------------------------------
+    Read in flag to use SuperMUSE. The SuperMUSE class reads its own section of the input file through a FILE*.
+    --------------------------------------------------------------------------------------------------------------------------
+    */
+    config.Rewind();
+    bool bSMUSE = false;
+    if (const std::optional<std::string> line = config.Check("SuperMUSE")) {
+        if (IsYes(*line)) {
+            FileHandle inFile = OpenFileHandle(inFileName, "r");
+            if (!inFile) { FileOpenFailure("Model::CTOR", inFileName.c_str()); }
+            EnableSuperMUSE();
+            InitSuperMUSE(inFile.get(), this);
+            bSMUSE = true;
+        }
+    }
+
+    /*
+    --------------------------------------------------------------------------------------------------------------------------
+    Read in flag to preserve model output files. This only applies if a model subdirectory is used.
+    --------------------------------------------------------------------------------------------------------------------------
+    */
+    config.Rewind();
+    if (const std::optional<std::string> line = config.Check("PreserveModelOutput")) {
+        const std::string setting = ToLower(Trimmed(Field(*line, 1)));
+        if (setting == "yes") {
+            m_bPreserveModelOutput = true;
+        }
+        else if (setting == "no") {
+            m_bPreserveModelOutput = false;
+        }
+        else {
+            // A PreserveModelOutput script: line format = 'PreserveModelOutput  <var>'
+            const std::string script = CommandAfterToken(*line);
+            if (bSubdir) { StageToDirectory(script, modelDir); }
+            RequireFile(script, "preserving model output");
+
+            m_bPreserveModelOutput = true;
+            m_PreserveCmd = script;
+        }
+    }
+
+    /*
+    --------------------------------------------------------------------------------------------------------------------------
+    Read in warm start flag. This only applies if we want to restart Ostrich from a previously aborted or interrupted run in
+    which the OstModel0.txt file has been preserved.
+    --------------------------------------------------------------------------------------------------------------------------
+    */
+    config.Rewind();
+    if (const std::optional<std::string> line = config.Check("OstrichWarmStart")) {
+        if (IsYes(*line)) {
+            std::cout << "Warm Start has been activated\n";
+            std::cout << "Ostrich will resume a pervious search.\n";
+            m_bWarmStart = true;
+            RestoreRandomSeed();
+        }
+    }
+
+    /*
+    --------------------------------------------------------------------------------------------------------------------------
+    Read in caching flag. This only applies if we want to search the history of model evaluations (stored in OstModel0.txt)
+    prior to running the model. If the candidate solution has already been evaluated, it will be found in the cache and so
+    we won't have to run the model.
+    --------------------------------------------------------------------------------------------------------------------------
+    */
+    config.Rewind();
+    if (const std::optional<std::string> line = config.Check("OstrichCaching")) {
+        if (IsYes(*line)) { m_bCaching = true; }
+    }
+
+    /*
+    --------------------------------------------------------------------------------------------------------------------------
+    Read in number of digits of precision in I/O.
+    --------------------------------------------------------------------------------------------------------------------------
+    */
+    config.Rewind();
+    if (const std::optional<std::string> line = config.Check("NumDigitsOfPrecision")) {
+        ReadFieldValue(*line, 1, m_Precision);
+        if ((m_Precision < 1) || (m_Precision > 32)) {
+            LogError(ERR_FILE_IO, "Invalid precision setting - defaulting to 6 digits.");
+            m_Precision = 6;
+        }
+    }
+
+    /*
+    --------------------------------------------------------------------------------------------------------------------------
+    Read in telescoping strategy, if any.
+    --------------------------------------------------------------------------------------------------------------------------
+    */
+    config.Rewind();
+    if (const std::optional<std::string> line = config.Check("TelescopingStrategy")) {
+        const std::string strategy = ToLower(Field(*line, 1));
+        if (strategy == "convex-power") { m_Telescope = TSCOPE_PVEX; }
+        else if (strategy == "convex") { m_Telescope = TSCOPE_CVEX; }
+        else if (strategy == "linear") { m_Telescope = TSCOPE_LINR; }
+        else if (strategy == "concave") { m_Telescope = TSCOPE_CAVE; }
+        else if (strategy == "delayed-concave") { m_Telescope = TSCOPE_DCVE; }
+    }
+
+    /*
+    --------------------------------------------------------------------------------------------------------------------------
+    Read in BoxCox transformation, if any. A value that is not a number reads as zero, as atof() did.
+    --------------------------------------------------------------------------------------------------------------------------
+    */
+    bool bBoxCox = false;
+    double boxCoxValue = 1.00;
+    config.Rewind();
+    if (const std::optional<std::string> line = config.Check("BoxCoxTransformation")) {
+        if (ToLower(Field(*line, 1)) == "extract") {
+            boxCoxValue = ExtractBoxCoxValue();
+        }
+        else {
+            boxCoxValue = 0.00;
+            ReadFieldValue(*line, 1, boxCoxValue);
+        }
+        bBoxCox = true;
+    }
+
+    if (bSMUSE) { CleanSuperMUSE(); }
+
+    /*
+    --------------------------------------------------------------------------------------------------------------------------
+    Read in database conversion information.
+    --------------------------------------------------------------------------------------------------------------------------
+    */
+    // The converters that are not used are not deleted; see m_DbaseList in Model.h
+    DatabaseABC* accessDbase = new AccessConverter();
+    DatabaseABC* netcdfDbase = new NetCDFConverter();
+    MEM_CHECK(accessDbase);
+    MEM_CHECK(netcdfDbase);
+    if (accessDbase->ReadFromFile()) {
+        NEW_PRINT("AccessConverter", 1);
+        AddDatabase(accessDbase);
+    }
+    else if (netcdfDbase->ReadFromFile()) {
+        NEW_PRINT("NetCDFConverter", 1);
+        AddDatabase(netcdfDbase);
+    }
+
+    /*
+    --------------------------------------------------------------------------------------------------------------------------
+    Create the parameter and observation groups, and the objective function
+    --------------------------------------------------------------------------------------------------------------------------
+    */
+    NEW_PRINT("ParameterGroup", 1);
+    m_pParamGroup = std::make_unique<ParameterGroup>(true);
+
+    // Check bounds on parameter group
+    m_pParamGroup->CheckBounds();
+
+    if ((m_ObjFuncId == OBJ_FUNC_WSSE) || (m_ObjFuncId == OBJ_FUNC_SAWE)) {
+        NEW_PRINT("ObservationGroup", 1);
+        m_pObsGroup = std::make_unique<ObservationGroup>();
+    }
+
+    // Setup the objective function
+    if (m_ObjFuncId == OBJ_FUNC_WSSE) {
+        NEW_PRINT("WSSE", 1);
+        m_pObjFunc = std::make_unique<WSSE>(m_pObsGroup.get(), bBoxCox, boxCoxValue);
+    }
+    else if (m_ObjFuncId == OBJ_FUNC_SAWE) {
+        NEW_PRINT("SAWE", 1);
+        m_pObjFunc = std::make_unique<SAWE>(m_pObsGroup.get());
+    }
+    else if (m_ObjFuncId == OBJ_FUNC_PATO) {
+        NEW_PRINT("PATO", 1);
+        m_pObjFunc = std::make_unique<PATO>(m_pParamGroup.get());
+    }
+    else if (m_ObjFuncId == OBJ_FUNC_GCOP) {
+        NEW_PRINT("GCOP", 1);
+        m_pObjFunc = std::make_unique<GCOP>(m_pParamGroup.get());
+    }
+    else { /* OBJ_FUNC_USER */
+        NEW_PRINT("USER", 1);
+        m_pObjFunc = std::make_unique<UserObjFunc>(GetOstExeOut());
+    }
+
+    if (m_pObjFunc->CalcMultiObjFunc(nullptr, -1) > 1) { m_bMultiObjProblem = true; }
+
+    /*
+    --------------------------------------------------------------------------------------------------------------------------
+    Initialize surrogate models, if the surrogate-based approach is enabled.
+    --------------------------------------------------------------------------------------------------------------------------
+    */
+    if (m_bUseSurrogates) { m_pDecision = std::make_unique<DecisionModule>(this); }
+
+    CheckGlobalSensitivity();
+
+    /*
+    --------------------------------------------------------------------------------------------------------------------------
+    Setup parameter corrections, if any
+    --------------------------------------------------------------------------------------------------------------------------
+    */
+    config.Rewind();
+    if (config.Check("BeginParameterCorrection")) { m_pParameterCorrection = std::make_unique<ParameterCorrection>(m_pParamGroup.get()); }
+
+    IncCtorCount();
 } /* end default CTOR */
 
-/******************************************************************************
-Free up memory.
-******************************************************************************/
-void Model::Destroy(void)
-{
-   delete m_pObsGroup;
-   delete m_pParamGroup;
-   delete m_pParameterCorrection;
-   delete m_pObjFunc;
-   delete m_FileList;
-   delete m_DbaseList;
-   delete [] m_ExecCmd;
-   delete [] m_SaveCmd;
-   delete [] m_PreserveCmd;
-   delete [] m_CurMultiObjF;
-   m_bSave = false;
-   delete m_pDecision;
+/**************************************************************************************************************************************************************
+ DTOR
+**************************************************************************************************************************************************************/
+Model::~Model() {
 
-   if(m_pFileCleanupList != NULL)
-   {
-       // Create the directories
-       std::filesystem::path directory = GetExeDirName();
-       std::filesystem::path cutoff = ".";
+    DBG_PRINT("Model::DTOR");
+    Destroy();
+}
 
-       // If directory is not the cuffoff value, clean up the remaining files in the folder
-       if(~directory.compare(cutoff)) {
-          m_pFileCleanupList->Cleanup(directory);
-       }
+/**************************************************************************************************************************************************************
+Destroy()
 
-      delete m_pFileCleanupList;
-   }
+Free up memory. Safe to call more than once.
+**************************************************************************************************************************************************************/
+void Model::Destroy() {
 
-   //cleanup diskless data if needed
-   DisklessIsotherm(NULL, NULL);
-   DisklessMcCammon(NULL, NULL);
+    // Release the owned groups and lists, in the order they were originally freed
+    m_pObsGroup.reset();
+    m_pParamGroup.reset();
+    m_pParameterCorrection.reset();
+    m_pObjFunc.reset();
+    m_FileList.reset();
+    m_DbaseList = nullptr;                                                       // Not owned; see Model.h
+    m_ExecCmd.clear();
+    m_SaveCmd.clear();
+    m_PreserveCmd.clear();
+    m_CurMultiObjF.clear();
+    m_bSave = false;
+    m_pDecision.reset();
 
-   IncDtorCount();
-}/* end Destroy() */
-   
-/******************************************************************************
-GetObjFuncPtr() 
-   Returns a pointer to the objective function.
-******************************************************************************/
-ObjectiveFunction * Model::GetObjFuncPtr(void)
-{
-  return m_pObjFunc;
-} /* end GetObjFuncPtr() */
+    // Clean up the remaining files in the model subdirectory, if one was used
+    if (m_pFileCleanupList) {
+        const std::filesystem::path directory = GetExeDirName();
+        if (directory != std::filesystem::path(".")) { m_pFileCleanupList->Cleanup(directory); }
+        m_pFileCleanupList.reset();
 
-/******************************************************************************
+        // Cleanup diskless data if needed
+        DisklessIsotherm(nullptr, nullptr);
+        DisklessMcCammon(nullptr, nullptr);
+
+        IncDtorCount();
+    }
+}
+
+/**************************************************************************************************************************************************************
+GetObjFuncPtr()
+
+Returns a pointer to the objective function.
+**************************************************************************************************************************************************************/
+ObjectiveFunction* Model::GetObjFuncPtr() {
+
+    return m_pObjFunc.get();
+}
+
+/**************************************************************************************************************************************************************
 GetCounter()
-   Returns the number of times the model has been executed
-******************************************************************************/
-int Model::GetCounter(void)
-{
-  return m_Counter;
-} /* end GetCounter() */
 
-/******************************************************************************
+Returns the number of times the model has been executed
+**************************************************************************************************************************************************************/
+int Model::GetCounter() {
+
+    return m_Counter;
+}
+
+/**************************************************************************************************************************************************************
 SetCounter()
-******************************************************************************/
-void Model::SetCounter(int count)
-{
-   m_Counter = count;
-   if(m_Counter == 0)
-   {
-      m_firstCall = true;
-   }
-   else
-   {
-      m_firstCall = false;
-   }
-} /* end SetCounter() */
 
-/******************************************************************************
-SetCmdToExecModel()
-   Sets the syntax which is used to execute the model
-*******************************************************************************/
-void Model::SetCmdToExecModel(IroncladString cmd)
-{
-   int len;
-   len = (int)strlen(cmd) + 1;
-   NEW_PRINT("char", len);
-   m_ExecCmd = new char[len];
-   MEM_CHECK(m_ExecCmd);
+Sets the number of model executions. Resetting the counter to zero restarts the OstModel file (its heading is written again).
+**************************************************************************************************************************************************************/
+void Model::SetCounter(int count) {
 
-   strcpy(m_ExecCmd, cmd);
-} /* end SetCmdToExecModel() */
+    m_Counter = count;
+    m_firstCall = (m_Counter == 0);
+}
 
-/******************************************************************************
+/**************************************************************************************************************************************************************
 AddFilePair()
-   Adds a file pair to the model file pair list.
-******************************************************************************/
-void Model::AddFilePair(FilePair * pFilePair)
-{
-   if(m_FileList == NULL) { m_FileList = pFilePair;}
-   else{m_FileList->InsertPair(pFilePair);}
-} /* end AddFilePair() */
 
-/******************************************************************************
+Adds a file pair to the model file pair list, which takes ownership of it.
+**************************************************************************************************************************************************************/
+void Model::AddFilePair(FilePair* pFilePair) {
+
+    if (!m_FileList) { m_FileList.reset(pFilePair); }
+    else { m_FileList->InsertPair(pFilePair); }
+}
+
+/**************************************************************************************************************************************************************
 AddDatabase()
-   Adds a database conversion to the list.
-******************************************************************************/
-void Model::AddDatabase(DatabaseABC * pDbase)
-{
-   if(m_DbaseList == NULL) { m_DbaseList = pDbase;}
-   else{m_DbaseList->InsertDbase(pDbase);}
-} /* end AddDatabase() */
 
-/******************************************************************************
+Adds a database conversion to the list.
+**************************************************************************************************************************************************************/
+void Model::AddDatabase(DatabaseABC* pDbase) {
+
+    if (m_DbaseList == nullptr) { m_DbaseList = pDbase; }
+    else { m_DbaseList->InsertDbase(pDbase); }
+}
+
+/**************************************************************************************************************************************************************
 GetObsGroupPtr()
-   Returns the observation group pointer
-******************************************************************************/
-ObservationGroup * Model::GetObsGroupPtr(void)
-{
-  return m_pObsGroup;
-} /* end GetObsGroupPtr() */
 
-/*****************************************************************************
+Returns the observation group pointer
+**************************************************************************************************************************************************************/
+ObservationGroup* Model::GetObsGroupPtr() {
+
+    return m_pObsGroup.get();
+}
+
+/**************************************************************************************************************************************************************
 GetParamGroupPtr()
-   Returns the parameter group pointer.
-******************************************************************************/
-ParameterGroup * Model::GetParamGroupPtr(void)
-{
-  return m_pParamGroup;
-} /* end GetParamGroupPtr() */
 
-/*****************************************************************************
+Returns the parameter group pointer.
+**************************************************************************************************************************************************************/
+ParameterGroup* Model::GetParamGroupPtr() {
+
+    return m_pParamGroup.get();
+}
+
+/**************************************************************************************************************************************************************
 Execute()
-   Executes the model (or surrogate) and returns the objective function value.
-******************************************************************************/
-double Model::Execute(void)
-{  
-   double F;
 
-   if((m_bDiskless == true) && (m_InternalModel == true) && (m_Counter > 0))
-   {
-      F = DisklessExecute();
-   }
-   else if(m_bUseSurrogates == false)
-   {
-      F = StdExecute(0.00);
-   } 
-   else
-   {
-      F = m_pDecision->Execute();
-   }
+Executes the model (or surrogate) and returns the objective function value.
+**************************************************************************************************************************************************************/
+double Model::Execute() {
 
-   //if desired update log of residuals
-   WriteIterationResiduals();
+    double F = 0.0;
+    if (m_bDiskless && m_InternalModel && (m_Counter > 0)) { F = DisklessExecute(); }
+    else if (!m_bUseSurrogates) { F = StdExecute(0.00); }
+    else { F = m_pDecision->Execute(); }
 
-   return F;
-} /* end Execute() */
+    // If desired update log of residuals
+    WriteIterationResiduals();
+    return F;
+}
 
-/*****************************************************************************
+/**************************************************************************************************************************************************************
 Execute()
-   Executes the model returns a vector of objective function values.
-******************************************************************************/
-void Model::Execute(double * pF, int nObj)
-{  
-   IroncladString dirName = GetExeDirName();
-   FilePair * pCur;
-   FilePipe * pPipe;
-   int rank;
 
-   //initialize costs
-   for(int i = 0; i < nObj; i++)
-   {
-      pF[i] = NEARLY_HUGE;
-   }
+Executes the model and returns a vector of objective function values in pF (which must hold nObj values).
+**************************************************************************************************************************************************************/
+void Model::Execute(double* pF, int nObj) {
 
-   //exit early if the user has requested program termination
-   if(IsQuit() == true)
-   {
-      return;
-   }
+    // Initialize costs
+    const std::span<double> objectives(pF, static_cast<std::size_t>(nObj));
+    std::ranges::fill(objectives, NEARLY_HUGE);
 
-   MPI_Comm_rank(MPI_COMM_WORLD, &rank);
+    // Exit early if the user has requested program termination
+    if (IsQuit()) { return; }
 
-   //inc. number of times model has been executed
-   m_Counter++;
+    const int rank = ProcessorRank();
+    const std::string dirName = GetExeDirName();
 
-   //make substitution of parameters into model input file
-   pCur = m_FileList;
-   while(pCur != NULL)
-   {
-      pPipe = pCur->GetPipe();
-      m_pParamGroup->SubIntoFile(pPipe);
-      pCur = pCur->GetNext();
-   } /* end while() */
+    // Increment the number of times the model has been executed
+    m_Counter++;
 
-   //cd to model subdirectory, if needed
-   if(dirName[0] != '.') { MY_CHDIR(dirName);}   
+    // Make substitution of parameters into model input files
+    for (FilePair* pCur = m_FileList.get(); pCur != nullptr; pCur = pCur->GetNext()) { m_pParamGroup->SubIntoFile(pCur->GetPipe()); }
 
-   //make substitution of parameters into model input databases
-   if(m_DbaseList != NULL)
-   {
-      m_pParamGroup->SubIntoDbase(m_DbaseList);
-   } /* end while() */
+    {
+        // Move to the model subdirectory, if needed; the ModelDirectory moves back out at the end of this block
+        const ModelDirectory directory(dirName);
 
-   //invoke system command to execute the model   
-   system(m_ExecCmd);
+        // Make substitution of parameters into model input databases
+        if (m_DbaseList != nullptr) { m_pParamGroup->SubIntoDbase(m_DbaseList); }
 
-   //extract computed reponses from model output database(s)
-   if(m_DbaseList != NULL)
-   {
-      DatabaseABC * pCur;
+        // Invoke system command to execute the model
+        std::system(m_ExecCmd.c_str());
 
-      //first clean up ASCII files
-      for(pCur = m_DbaseList; pCur != NULL; pCur = pCur->GetNext())
-      {
-         pCur->DeleteASCIIFile();
-      }
+        // Extract computed responses from model output database(s): first clean up ASCII files, then convert the responses
+        for (DatabaseABC* pCur = m_DbaseList; pCur != nullptr; pCur = pCur->GetNext()) { pCur->DeleteASCIIFile(); }
+        for (DatabaseABC* pCur = m_DbaseList; pCur != nullptr; pCur = pCur->GetNext()) { pCur->ReadResponse(); }
 
-      //convert the responses to ASCII file
-      for(pCur = m_DbaseList; pCur != NULL; pCur = pCur->GetNext())
-      {
-         pCur->ReadResponse();
-      }
-   }
+        // Extract computed observations from model output file(s), then compute the objectives
+        if (m_pObsGroup) { m_pObsGroup->ExtractVals(); }
+        m_pObjFunc->CalcMultiObjFunc(pF, nObj);
+    }
 
-   //extract computed observations from model output file(s)
-   if(m_pObsGroup != NULL){ m_pObsGroup->ExtractVals();}
+    // Categorize the objectives from the project directory, where the model output file is kept
+    UnchangeableString pCatStr = GetObjFuncCategory(pF, nObj);
 
-   //compute obj. func.
-   m_pObjFunc->CalcMultiObjFunc(pF, nObj);
+    // Preserve model output, if desired, from the model subdirectory
+    {
+        const ModelDirectory directory(dirName);
+        PreserveModel(rank, GetTrialNumber(), m_Counter, pCatStr);
+    }
 
-   //categorize the obj. func.
-   if (dirName[0] != '.') { MY_CHDIR(".."); }
-   IroncladString pCatStr = GetObjFuncCategory(pF, nObj);
-   if (dirName[0] != '.') { MY_CHDIR(dirName); }
+    // Output results (first objective, others should be tagged as augmented responses)
+    m_CurObjFuncVal = pF[0];
 
-   //preserve model output, if desired
-   PreserveModel(rank, GetTrialNumber(), m_Counter, pCatStr);
+    // Store copy of latest result, needed for printing purposes
+    m_CurMultiObjF.assign(objectives.begin(), objectives.end());
+    Write(m_CurObjFuncVal);
+}
 
-   //cd out of model subdirectory, if needed
-   if(dirName[0] != '.') { MY_CHDIR("..");}
-   
-   //ouput results (first objective, others should be tagged as augmented responses)
-   double val = pF[0];
-   m_CurObjFuncVal = val;
-
-   //store copy of latest result, needed for printing purposes
-   if(m_CurMultiObjF == NULL) m_CurMultiObjF = new double[nObj];
-   for(int i = 0; i < nObj; i++)
-   {
-      m_CurMultiObjF[i] = pF[i];
-   }
-
-   Write(val);
-} /* end Execute() */
-
-/*****************************************************************************
+/**************************************************************************************************************************************************************
 DisklessExecute()
-   Executes an inernal model without using I/O.
-******************************************************************************/
-double Model::DisklessExecute(void)
-{   
-   //inc. number of times model has been executed
-   m_Counter++;
 
-   if(strcmp(m_ExecCmd, "Isotherm()") == 0){ DisklessIsotherm(m_pParamGroup, m_pObsGroup);}
-   //else if(strcmp(m_ExecCmd, "Orear()") == 0){ DisklessOrear();}
-   else if(strcmp(m_ExecCmd, "McCammon()") == 0){ DisklessMcCammon(m_pParamGroup, m_pObsGroup);}
-   else if(strcmp(m_ExecCmd, "Kinniburgh()") == 0){ DisklessKinniburgh(m_pParamGroup, m_pObsGroup);}
-   //else if(strcmp(m_ExecCmd, "AdvancedKinniburgh()") == 0){ DisklessAdvancedKinniburgh();}
-   //else if(strcmp(m_ExecCmd, "BoxCox()") == 0){ DisklessBoxCoxModel();}
-   else{ return 0.00;}
+Executes an internal model without using I/O.
+**************************************************************************************************************************************************************/
+double Model::DisklessExecute() {
 
-   //compute obj. func.
-   double val = m_pObjFunc->CalcObjFunc();
- 
-   m_CurObjFuncVal = val;
+    // Increment the number of times the model has been executed
+    m_Counter++;
 
-   return (val);
-}/* end DisklessExecute() */
+    if (m_ExecCmd == "Isotherm()") { DisklessIsotherm(m_pParamGroup.get(), m_pObsGroup.get()); }
+    else if (m_ExecCmd == "McCammon()") { DisklessMcCammon(m_pParamGroup.get(), m_pObsGroup.get()); }
+    else if (m_ExecCmd == "Kinniburgh()") { DisklessKinniburgh(m_pParamGroup.get(), m_pObsGroup.get()); }
+    else { return 0.00; }
 
-/*****************************************************************************
+    // Compute obj. func.
+    m_CurObjFuncVal = m_pObjFunc->CalcObjFunc();
+    return m_CurObjFuncVal;
+}
+
+/**************************************************************************************************************************************************************
 Execute()
-   Executes the model (or surrogate) and returns the objective function value.
-   Incorporates a penalty function for violation of parameter bounds.
 
-   NOT compatible with surrogate-based appraoch.
-******************************************************************************/
-double Model::Execute(double viol)
-{
-	return(StdExecute(viol));
-} /* end Execute() */
+Executes the model (or surrogate) and returns the objective function value. Incorporates a penalty function for violation of parameter bounds.
 
+NOT compatible with surrogate-based appraoch.
+**************************************************************************************************************************************************************/
+double Model::Execute(double viol) {
 
-/*****************************************************************************
+    return StdExecute(viol);
+}
+
+/**************************************************************************************************************************************************************
 GetObjFuncCategory()
-   Determine the obj. func. category argument to pass to the PreserveModel
-   script.
-******************************************************************************/
-IroncladString Model::GetObjFuncCategory(double * pF, int nObj)
-{
-   switch(GetProgramType())
-   {
-      /* single objective optimizers */
-      case(GA_PROGRAM):
-      case(BGA_PROGRAM):
-      case(SA_PROGRAM):
-      case(CSA_PROGRAM):
-      case(VSA_PROGRAM):
-      case(PSO_PROGRAM):
-      case(PSO_LEV_PROGRAM):
-      case(LEV_PROGRAM):
-      case(POWL_PROGRAM):
-      case(BIS_PROGRAM):
-      case(STEEP_PROGRAM):
-      case(FLRV_PROGRAM):
-      case(DDS_PROGRAM):
-      case(GMLMS_PROGRAM): 
-      case(SCEUA_PROGRAM):
-      case(DDDS_PROGRAM):
-      case(SMP_PROGRAM):
-      case(PDDS_PROGRAM):
-      case(APPSO_PROGRAM):
-      case(BEERS_PROGRAM):
-      {
-         if((m_Counter <= 1) || (pF[0] < GetBestObjFunc(m_pParamGroup->GetNumParams())))
-         {
-            return(ObjFuncBest);
-         }
-         return ObjFuncOther;
-      }/* end single obj. optimizers */
 
-      /* rejection samplers */
-      case(RJSMP_PROGRAM):
-      case(METRO_PROGRAM):
-      {
-         return ObjFuncOther;
-      }/* end rejection samplers */
+Determine the obj. func. category argument to pass to the PreserveModel script.
+**************************************************************************************************************************************************************/
+UnchangeableString Model::GetObjFuncCategory(double* pF, int nObj) {
 
-      /* behaviorial samplers */
-      case(GLUE_PROGRAM):
-      case(DDSAU_PROGRAM):
-      {
-         if(pF[0] < GetObjFuncThreshold())
-         {
-            return(ObjFuncBehavioral);
-         }
-         return ObjFuncNonBehavioral;
-      }/* end behavioral samplers */
+    switch (GetProgramType()) {
+    // Single objective optimizers
+    case GA_PROGRAM:
+    case BGA_PROGRAM:
+    case SA_PROGRAM:
+    case CSA_PROGRAM:
+    case VSA_PROGRAM:
+    case PSO_PROGRAM:
+    case PSO_LEV_PROGRAM:
+    case LEV_PROGRAM:
+    case POWL_PROGRAM:
+    case BIS_PROGRAM:
+    case STEEP_PROGRAM:
+    case FLRV_PROGRAM:
+    case DDS_PROGRAM:
+    case GMLMS_PROGRAM:
+    case SCEUA_PROGRAM:
+    case DDDS_PROGRAM:
+    case SMP_PROGRAM:
+    case PDDS_PROGRAM:
+    case APPSO_PROGRAM:
+    case BEERS_PROGRAM:
+        if ((m_Counter <= 1) || (pF[0] < GetBestObjFunc(m_pParamGroup->GetNumParams()))) { return kObjFuncBest; }
+        return kObjFuncOther;
 
-      /* multi-objective optimizers */
-      case(SMOOTH_PROGRAM):
-      case(PADDS_PROGRAM):
-      case(PARA_PADDS_PROGRAM):
-      {
-         if((m_Counter <= 1) || IsNonDominated(pF, nObj))
-         {
-            return ObjFuncNonDominated;
-         }
-         return ObjFuncDominated;
-      }/* end multi-objective optimizers*/
+    // Rejection samplers
+    case RJSMP_PROGRAM:
+    case METRO_PROGRAM:
+        return kObjFuncOther;
 
-      /* miscellaneous*/
-      case(SET_INFILE):
-      case(STATS_PROGRAM):
-      case(UTIL_PROGRAM):
-      case(GRID_PROGRAM):
-      case(EVAL_PROGRAM):
-      case(JACOBIAN_PROGRAM):
-      case(HESSIAN_PROGRAM):
-      case(GRADIENT_PROGRAM):
-      case(QUIT_PROGRAM):
-      default:
-      {
-         return ObjFuncOther;
-      }/* end miscellaneous */
-   }/* end case() */
-   return ObjFuncOther;
-}/* end GetObjFuncCategory() */
+    // Behavioral samplers
+    case GLUE_PROGRAM:
+    case DDSAU_PROGRAM:
+        if (pF[0] < GetObjFuncThreshold()) { return kObjFuncBehavioral; }
+        return kObjFuncNonBehavioral;
 
-/*****************************************************************************
+    // Multi-objective optimizers
+    case SMOOTH_PROGRAM:
+    case PADDS_PROGRAM:
+    case PARA_PADDS_PROGRAM:
+        if ((m_Counter <= 1) || IsNonDominated(pF, nObj)) { return kObjFuncNonDominated; }
+        return kObjFuncDominated;
+
+    // Miscellaneous
+    default:
+        return kObjFuncOther;
+    }
+}
+
+/**************************************************************************************************************************************************************
 Bookkeep()
-   Performs bookkeeping operations related to parallel executing.
+
+Performs bookkeeping operations related to parallel executing.
    if bFinal == true, iteration is complete so collect metrics
-   if bFinal == false, in the middle of iteration, share information between
-    processors
-******************************************************************************/
-void Model::Bookkeep(bool bFinal)
-{  
-   int id, nprocs, temp, i;
+   if bFinal == false, in the middle of iteration, share information between processors
+**************************************************************************************************************************************************************/
+void Model::Bookkeep(bool bFinal) {
 
-   MPI_Comm_rank(MPI_COMM_WORLD, &id);
-   MPI_Comm_size(MPI_COMM_WORLD, &nprocs);
+    const int id = ProcessorRank();
+    int nprocs = 1;
+    MPI_Comm_size(MPI_COMM_WORLD, &nprocs);
+    if (nprocs == 1) { return; }
 
-   if (nprocs == 1) return;
+    if (m_bUseSurrogates) { m_pDecision->Bookkeep(bFinal); }
 
-   if(m_bUseSurrogates == true)
-   {
-      m_pDecision->Bookkeep(bFinal);
-   }   
+    // Collect total evals
+    if (bFinal) {
+        for (int entryProcessor = 1; entryProcessor < nprocs; entryProcessor++) {
+            int count = m_Counter;
+            MPI_Bcast(&count, 1, MPI_INT, entryProcessor, MPI_COMM_WORLD);
+            if (id == 0) { m_Counter += count; }
+        }
+    }
+}
 
-   /* ---------------------------------------------------------------
-   Collect total evals 
-   --------------------------------------------------------------- */
-   if(bFinal == true)
-   {
-      for(i = 1; i < nprocs; i++)
-      {
-         temp = m_Counter;
-         MPI_Bcast(&temp, 1, MPI_INTEGER, i, MPI_COMM_WORLD);
-         if(id == 0) m_Counter += temp;
-      }
-   }
-} /* end Bookkeep() */
-
-/*****************************************************************************
+/**************************************************************************************************************************************************************
 StdExecute()
-   Executes the standard (complex) model and returns the objective function 
-   value.
-******************************************************************************/
-double Model::StdExecute(double viol)
-{   
-   IroncladString dirName = GetExeDirName();
-   FilePair * pCur;
-   FilePipe * pPipe;
-   double val;
-   int rank;
-   bool isGoodTopo;
 
-   //exit early if the user has requested program termination
-   if(IsQuit() == true){ return NEARLY_HUGE;}
+Executes the standard (complex) model and returns the objective function value.
+**************************************************************************************************************************************************************/
+double Model::StdExecute(double viol) {
 
-   MPI_Comm_rank(MPI_COMM_WORLD, &rank);
+    // Exit early if the user has requested program termination
+    if (IsQuit()) { return NEARLY_HUGE; }
 
-   //inc. number of times model has been executed
-   m_Counter++;
+    const int rank = ProcessorRank();
+    const std::string dirName = GetExeDirName();
 
-   /*
-   adjust geometries to conform to topology rules, 
-   if the topology cannot be 'fixed' then false will 
-   be returned....
-   */
-   isGoodTopo = m_pParamGroup->FixGeometry();
-   if(isGoodTopo == false)
-   {
-      LogError(ERR_MODL_EXE, "Could not correct model topology");
-   }
+    // Increment the number of times the model has been executed
+    m_Counter++;
 
-   //make substitution of parameters into model input file
-   pCur = m_FileList;
-   while(pCur != NULL)
-   {
-      pPipe = pCur->GetPipe();
-      m_pParamGroup->SubIntoFile(pPipe);
-      pCur = pCur->GetNext();
-   } /* end while() */
+    // Adjust geometries to conform to topology rules; false is returned if the topology cannot be 'fixed'
+    if (!m_pParamGroup->FixGeometry()) { LogError(ERR_MODL_EXE, "Could not correct model topology"); }
 
-   //cd to model subdirectory, if needed
-   if(dirName[0] != '.') { MY_CHDIR(dirName);}   
+    // Make substitution of parameters into model input files
+    for (FilePair* pCur = m_FileList.get(); pCur != nullptr; pCur = pCur->GetNext()) { m_pParamGroup->SubIntoFile(pCur->GetPipe()); }
 
-   //make substitution of parameters into model input databases
-   if(m_DbaseList != NULL)
-   {
-      m_pParamGroup->SubIntoDbase(m_DbaseList);
-   } /* end while() */
+    // If caching is enabled, attempt to read the model evaluation from the OstModel0.txt file in the project directory
+    double val = 0.0;
+    if (m_bCaching && CheckCache(&val)) {
+        m_NumCacheHits++;
+    }
+    else {
+        // Move to the model subdirectory, if needed; the ModelDirectory moves back out at the end of this block
+        const ModelDirectory directory(dirName);
 
-   /* -----------------------------------------------------------
-   If caching is enabled, attempt to read model evaluation
-   from OstModel0.txt file.
-   ----------------------------------------------------------- */
-   if(m_bCaching == true)
-   {      
-      bool bCached = CheckCache(&val);
-      if(bCached == true) //found previous model result
-      {
-         m_NumCacheHits++;
-         Write(val);
-         m_CurObjFuncVal = val;
-         return (val);
-      }
-   }/* end if() */
+        // Make substitution of parameters into model input databases
+        if (m_DbaseList != nullptr) { m_pParamGroup->SubIntoDbase(m_DbaseList); }
 
-   if(m_InternalModel == true)
-   {
-      if(strcmp(m_ExecCmd, "Isotherm()") == 0){ Isotherm(m_bDiskless);}
-      else if(strcmp(m_ExecCmd, "Orear()") == 0){ Orear();}
-      else if(strcmp(m_ExecCmd, "McCammon()") == 0){ McCammon(m_bDiskless);}
-      else if(strcmp(m_ExecCmd, "Kinniburgh()") == 0){ Kinniburgh(m_bDiskless);}
-      else if(strcmp(m_ExecCmd, "AdvancedKinniburgh()") == 0){ AdvancedKinniburgh();}
-      else if(strcmp(m_ExecCmd, "BoxCox()") == 0){ BoxCoxModel();}
-      else{LogError(ERR_BAD_ARGS, "Unknown internal model"); ExitProgram(1);}
-   }
-   else
-   {
-      //invoke system command to execute the model   
-      system(m_ExecCmd);
-   }/* end else (external model) */
-
-   //extract computed reponses from model output database(s)
-   if(m_DbaseList != NULL)
-   {
-      DatabaseABC * pCur;
-
-      //first clean up ASCII files
-      for(pCur = m_DbaseList; pCur != NULL; pCur = pCur->GetNext())
-      {
-         pCur->DeleteASCIIFile();
-      }
-
-      //convert the responses to ASCII file
-      for(pCur = m_DbaseList; pCur != NULL; pCur = pCur->GetNext())
-      {
-         pCur->ReadResponse();
-      }
-   }
-
-   //extract computed observations from model output file(s)
-   if(m_pObsGroup != NULL){ m_pObsGroup->ExtractVals();}
-
-   //compute obj. func.
-   val = m_pObjFunc->CalcObjFunc();
-
-   //add in penalty for violation of parameter bounds
-   val += viol*MyMax(1.00,val);
-
-   //categorize the obj. func.
-   IroncladString pCatStr = GetObjFuncCategory(&val, 1);
-
-   //preserve model output, if desired
-   PreserveModel(rank, GetTrialNumber(), m_Counter, pCatStr);
-
-   //cd out of model subdirectory, if needed
-   if(dirName[0] != '.') { MY_CHDIR("..");}
-   
-   //ouput results
-   Write(val);
-
-   m_CurObjFuncVal = val;
-
-   return (val);
-} /* end StdExecute() */
-
-/******************************************************************************
-CheckCache()
-   Attempt to read previous result stored in OstModel0.txt file. If successful
-   the corresponding obj. function value will be stored in val argument. Other-
-   wise the function returns false and val is unchanged.
-******************************************************************************/
-bool Model::CheckCache(double * val)
-{
-   int i, j, max_line_size;
-   char * line;
-   char valStr[DEF_STR_SZ];
-   char * pTmp;
-   double objFunc, paramVal;
-   bool bFound;
-   FILE * pIn;
-
-   ParameterABC * pParam;
-   ParameterGroup * pGroup = GetParamGroupPtr();
-   if(pGroup == NULL) return false;
-   int np = pGroup->GetNumParams();
-
-   max_line_size = GetMaxLineSizeInFile((char *)"OstModel0.txt");
-   line = new char[max_line_size+1];
-   line[0] = NULLSTR;
-   pIn = fopen("OstModel0.txt", "r");
-   if(pIn == NULL)
-   {
-      delete [] line;
-      return false;
-   }
-   while(!feof(pIn))
-   {
-      fgets(line, max_line_size, pIn);
-      pTmp = line;
-      MyTrim(pTmp);
-      j = ExtractColString(pTmp, valStr, ' ');
-      pTmp += j;
-      MyTrim(pTmp);
-      j = ExtractColString(pTmp, valStr, ' ');
-      pTmp += j;
-      MyTrim(pTmp);
-      objFunc = atof(valStr);
-
-      bFound = true;
-      for(i = 0; i < np; i++)
-      {
-         pParam = pGroup->GetParamPtr(i);
-         j = ExtractColString(pTmp, valStr, ' ');
-         paramVal = pParam->ConvertInVal(atof(valStr));
-         if(fabs(paramVal - pParam->GetEstimatedValueTransformed()) > 1E-10)
-         {
-            bFound = false;
-            break;
-         }/* end if() */
-         pTmp += j;
-         MyTrim(pTmp);
-      }/* end for() */
-      if(bFound == true)
-      {
-         fclose(pIn);
-         *val = objFunc;
-         delete [] line;
-         return true;
-      }
-   }/* end while() */
-   fclose(pIn);
-   delete [] line;
-   return false;
-}/* end CheckCache() */
-
-/******************************************************************************
-GatherTask()
-   Read output file of a SuperMUSE task (stored in pDir directory) and compute 
-   the associated objective function.
-******************************************************************************/
-double Model::GatherTask(char * pDir)
-{
-  double val;
-
-  //inc. number of times model has been executed
-  m_Counter++;
-
-  //cd to task subdirectory
-  MY_CHDIR(pDir);
-
-  //extract computed observations from model output file(s)
-  if(m_pObsGroup != NULL){ m_pObsGroup->ExtractVals();}
-
-  //compute obj. func.
-  val = m_pObjFunc->CalcObjFunc();
-
-  //cd out of task subdirectory
-  MY_CHDIR("..");
-
-  //ouput results
-  Write(val);
-
-  m_CurObjFuncVal = val;
-
-  return (val);
-}/* end GatherTask() */
-
-/******************************************************************************
-Write()
-   Store parameter and objective function value to model output file.
-******************************************************************************/
-void Model::Write(double objFuncVal)
-{
-   ResponseVarGroup * pRespVarGroup;
-   FILE * pFile;
-   char name[DEF_STR_SZ];
-   int id;   
-
-   pRespVarGroup = NULL;
-   if(m_pObjFunc != NULL)
-   {
-      pRespVarGroup = (ResponseVarGroup *)(m_pObjFunc->GetResponseVarGroup());
-   }
-
-   MPI_Comm_rank(MPI_COMM_WORLD, &id);
-   sprintf(name, "OstModel%d.txt", id);
-
-   if(m_firstCall == true) 
-   {
-      pFile = fopen(name, "r");
-      if(pFile != NULL)
-      {
-         fclose(pFile);
-         //don't remove if using WarmStart
-         if(m_bWarmStart == false)
-         {
-            if(remove(name) != 0)
-            {
-               LogError(ERR_FILE_IO, "Write(): Couldn't delete OstModel.txt file");
-               ExitProgram(1);
+        if (m_InternalModel) {
+            if (m_ExecCmd == "Isotherm()") { Isotherm(m_bDiskless); }
+            else if (m_ExecCmd == "Orear()") { Orear(); }
+            else if (m_ExecCmd == "McCammon()") { McCammon(m_bDiskless); }
+            else if (m_ExecCmd == "Kinniburgh()") { Kinniburgh(m_bDiskless); }
+            else if (m_ExecCmd == "AdvancedKinniburgh()") { AdvancedKinniburgh(); }
+            else if (m_ExecCmd == "BoxCox()") { BoxCoxModel(); }
+            else {
+                LogError(ERR_BAD_ARGS, "Unknown internal model");
+                ExitProgram(1);
             }
-         }
-      }
-      m_firstCall = false;
-      //write out banner.
-      pFile = fopen(name, "a+");
-      if(pFile == NULL)
-      {
-         LogError(ERR_FILE_IO, "Write(): Couldn't open OstModel.txt file");
-         ExitProgram(1);
-      }
-      if(m_bMultiObjProblem == false)
-      {
-         fprintf(pFile,"Run   obj.function   ");
-      }
-      else
-      {
-         fprintf(pFile,"Run   ");
-      }
-      if(m_pObsGroup != NULL) m_pObsGroup->Write(pFile, WRITE_BNR, NULL);
-      if(pRespVarGroup != NULL) pRespVarGroup->Write(pFile, WRITE_BNR);
-      m_pParamGroup->Write(pFile, WRITE_BNR);
-      fprintf(pFile,"\n");
-      fclose(pFile);
-   }
+        }
+        else {
+            // Invoke system command to execute the model
+            std::system(m_ExecCmd.c_str());
+        }
 
-   pFile = fopen(name, "a+");
-	fprintf(pFile, "%-4d  ", m_Counter);
+        // Extract computed responses from model output database(s): first clean up ASCII files, then convert the responses
+        for (DatabaseABC* pCur = m_DbaseList; pCur != nullptr; pCur = pCur->GetNext()) { pCur->DeleteASCIIFile(); }
+        for (DatabaseABC* pCur = m_DbaseList; pCur != nullptr; pCur = pCur->GetNext()) { pCur->ReadResponse(); }
 
-   if(m_bMultiObjProblem == false)
-   {
-      WritePreciseNumber(pFile, objFuncVal);
-      fprintf(pFile, "  ");
-   }
+        // Extract computed observations from model output file(s), then compute the obj. func.
+        if (m_pObsGroup) { m_pObsGroup->ExtractVals(); }
+        val = m_pObjFunc->CalcObjFunc();
 
-   if(m_pObsGroup != NULL) m_pObsGroup->Write(pFile, WRITE_SCI, m_CurMultiObjF);
-   if(pRespVarGroup != NULL) pRespVarGroup->Write(pFile, WRITE_SCI);
-   m_pParamGroup->Write(pFile, WRITE_SCI);
-   fprintf(pFile, "\n");
-   fclose(pFile);
-} /* end Write() */
+        // Add in penalty for violation of parameter bounds
+        val += viol * MyMax(1.00, val);
 
-/******************************************************************************
+        // Categorize the obj. func., then preserve model output, if desired
+        UnchangeableString pCatStr = GetObjFuncCategory(&val, 1);
+        PreserveModel(rank, GetTrialNumber(), m_Counter, pCatStr);
+    }
+
+    // Output results
+    Write(val);
+    m_CurObjFuncVal = val;
+    return val;
+}
+
+/**************************************************************************************************************************************************************
+CheckCache()
+
+Attempt to read a previous result stored in the OstModel0.txt file. Each row holds the run number, the objective function value, then the parameter values.
+If a row matches the current parameters, the corresponding obj. function value is stored in val and true is returned. Otherwise the function returns false
+and val is unchanged. Rows that are not numeric (the heading) are skipped.
+**************************************************************************************************************************************************************/
+bool Model::CheckCache(double* val) {
+
+    ParameterGroup* pGroup = GetParamGroupPtr();
+    if (pGroup == nullptr) { return false; }
+    const int np = pGroup->GetNumParams();
+
+    std::ifstream cacheFile("OstModel0.txt");
+    if (!cacheFile) { return false; }
+
+    for (std::string line; std::getline(cacheFile, line);) {
+        // Run number and objective function value, then one value per parameter
+        const std::vector<std::string> tokens = SplitTokens(line);
+        if (tokens.size() < static_cast<std::size_t>(np) + 2) { continue; }
+        const std::optional<double> objFunc = ParseDouble(tokens[1]);
+        if (!objFunc) { continue; }
+
+        // Compare each parameter with its current value
+        bool bFound = true;
+        for (int entryParameter = 0; entryParameter < np; entryParameter++) {
+            ParameterABC* pParam = pGroup->GetParamPtr(entryParameter);
+            const std::optional<double> stored = ParseDouble(tokens[entryParameter + 2]);
+            if (!stored || std::fabs(pParam->ConvertInVal(*stored) - pParam->GetEstimatedValueTransformed()) > 1E-10) {
+                bFound = false;
+                break;
+            }
+        }
+
+        if (bFound) {
+            *val = *objFunc;
+            return true;
+        }
+    }
+    return false;
+}
+
+/**************************************************************************************************************************************************************
+GatherTask()
+
+Read output file of a SuperMUSE task (stored in pDir directory) and compute the associated objective function.
+**************************************************************************************************************************************************************/
+double Model::GatherTask(char* pDir) {
+
+    // Increment the number of times the model has been executed
+    m_Counter++;
+
+    double val = 0.0;
+    {
+        // Move to the task subdirectory
+        std::filesystem::current_path(pDir);
+
+        // Extract computed observations from model output file(s), then compute the obj. func.
+        if (m_pObsGroup) { m_pObsGroup->ExtractVals(); }
+        val = m_pObjFunc->CalcObjFunc();
+
+        // Move out of the task subdirectory
+        std::filesystem::current_path("..");
+    }
+
+    // Output results
+    Write(val);
+    m_CurObjFuncVal = val;
+    return val;
+}
+
+/**************************************************************************************************************************************************************
+Write()
+
+Store parameter and objective function value to the model output file (OstModel<rank>.txt).
+**************************************************************************************************************************************************************/
+void Model::Write(double objFuncVal) {
+
+    // Response variables of the objective function, if it has any
+    ResponseVarGroup* pRespVarGroup = nullptr;
+    if (m_pObjFunc) { pRespVarGroup = static_cast<ResponseVarGroup*>(m_pObjFunc->GetResponseVarGroup()); }
+
+    const std::string fileName = std::format("OstModel{}.txt", ProcessorRank());
+
+    // On the first call, start a new file (unless warm starting) and write the heading
+    if (m_firstCall) {
+        if (!m_bWarmStart && std::filesystem::exists(fileName)) {
+            std::error_code error;
+            if (!std::filesystem::remove(fileName, error)) {
+                LogError(ERR_FILE_IO, "Write(): Couldn't delete OstModel.txt file");
+                ExitProgram(1);
+            }
+        }
+        m_firstCall = false;
+
+        FileHandle headingFile = OpenFileHandle(fileName, "a+");
+        if (!headingFile) {
+            LogError(ERR_FILE_IO, "Write(): Couldn't open OstModel.txt file");
+            ExitProgram(1);
+        }
+        WriteText(headingFile.get(), m_bMultiObjProblem ? "Run   " : "Run   obj.function   ");
+        if (m_pObsGroup) { m_pObsGroup->Write(headingFile.get(), WRITE_BNR, nullptr); }
+        if (pRespVarGroup != nullptr) { pRespVarGroup->Write(headingFile.get(), WRITE_BNR); }
+        m_pParamGroup->Write(headingFile.get(), WRITE_BNR);
+        WriteText(headingFile.get(), "\n");
+    }
+
+    // Write the row of this run. A FILE* is used because the groups write their values through one.
+    FileHandle outputFile = OpenFileHandle(fileName, "a+");
+    if (!outputFile) { return; }
+    WriteText(outputFile.get(), std::format("{:<4}  ", m_Counter));
+    if (!m_bMultiObjProblem) { WriteText(outputFile.get(), FormatPreciseNumber(objFuncVal) + "  "); }
+
+    double* pMultiObj = m_CurMultiObjF.empty() ? nullptr : m_CurMultiObjF.data();
+    if (m_pObsGroup) { m_pObsGroup->Write(outputFile.get(), WRITE_SCI, pMultiObj); }
+    if (pRespVarGroup != nullptr) { pRespVarGroup->Write(outputFile.get(), WRITE_SCI); }
+    m_pParamGroup->Write(outputFile.get(), WRITE_SCI);
+    WriteText(outputFile.get(), "\n");
+}
+
+/**************************************************************************************************************************************************************
 WriteMetrics()
-******************************************************************************/
-void Model::WriteMetrics(FILE * pFile)
-{  
-   if(m_bUseSurrogates == true)
-   {
-      m_pDecision->WriteMetrics(pFile);
-   }
-   else
-   {
-      fprintf(pFile, "Total Evals             : %d\n", m_Counter);
-      fprintf(pFile, "Telescoping Strategy    : ");
-      switch(m_Telescope)
-      {
-         case(TSCOPE_PVEX): fprintf(pFile, "convex-power\n"); break;
-         case(TSCOPE_CVEX): fprintf(pFile, "convex\n"); break;
-         case(TSCOPE_LINR): fprintf(pFile, "linear\n"); break;
-         case(TSCOPE_CAVE): fprintf(pFile, "concave\n"); break;
-         case(TSCOPE_DCVE): fprintf(pFile, "delayed-concave\n"); break;
-         default: fprintf(pFile, "none\n"); break;
-      }
-      if(m_bCaching == true)
-         fprintf(pFile, "Cache Hits              : %d\n", m_NumCacheHits);
-      if(m_pParameterCorrection != NULL)
-         m_pParameterCorrection->WriteMetrics(pFile);
-   }
-} /* end WriteMetrics() */
+**************************************************************************************************************************************************************/
+void Model::WriteMetrics(std::FILE* pFile) {
 
-/******************************************************************************
+    if (m_bUseSurrogates) {
+        m_pDecision->WriteMetrics(pFile);
+        return;
+    }
+
+    // Name of the telescoping strategy
+    std::string_view strategy = "none";
+    switch (m_Telescope) {
+    case TSCOPE_PVEX: strategy = "convex-power"; break;
+    case TSCOPE_CVEX: strategy = "convex"; break;
+    case TSCOPE_LINR: strategy = "linear"; break;
+    case TSCOPE_CAVE: strategy = "concave"; break;
+    case TSCOPE_DCVE: strategy = "delayed-concave"; break;
+    default: break;
+    }
+
+    std::string text = std::format("Total Evals             : {}\n", m_Counter);
+    text += std::format("Telescoping Strategy    : {}\n", strategy);
+    if (m_bCaching) { text += std::format("Cache Hits              : {}\n", m_NumCacheHits); }
+    WriteText(pFile, text);
+
+    if (m_pParameterCorrection) { m_pParameterCorrection->WriteMetrics(pFile); }
+}
+
+/**************************************************************************************************************************************************************
 CheckGlobalSensitivity()
 
-Checks that each observation is sensitive to at least one parameter over the
-range of possible parameter values. If an observation is not sensitive to any
-parameters, a warning will be reported and the observation will be ignored in 
-the calibration.
+Checks that each observation is sensitive to at least one parameter over the range of possible parameter values. If an observation is not sensitive to any
+parameters, a warning will be reported and the observation will be ignored in the calibration.
 
-Also checks the sensitivity of each parameter. If a given parameter does not
-affect the objective function over the entire parameter range, a warning will
+Also checks the sensitivity of each parameter. If a given parameter does not affect the objective function over the entire parameter range, a warning will
 be reported and the parameter will be ignored in the calibration.
-******************************************************************************/
-void Model::CheckGlobalSensitivity(void)
-{
-   if((m_pObsGroup == NULL) || (m_pParamGroup == NULL)) return;
-   if(m_bCheckGlobalSens == false) return;
+**************************************************************************************************************************************************************/
+void Model::CheckGlobalSensitivity() {
 
-   int i, j, nobs, nprm; 
-   double upr, lwr, Fupr, Flwr;
-   double * pInit, * obs_sum, * prm_sum;
-   double * ObsUpr, * ObsLwr;
-   char tmp1[DEF_STR_SZ];
-   UnchangeableString * obs_names, * prm_names;
+    if (!m_pObsGroup || !m_pParamGroup) { return; }
+    if (!m_bCheckGlobalSens) { return; }
 
-   nobs = m_pObsGroup->GetNumObs();
-   obs_sum = new double[nobs];
-   ObsUpr = new double[nobs];
-   ObsLwr = new double[nobs];
-   obs_names = new UnchangeableString[nobs];
+    const int nobs = m_pObsGroup->GetNumObs();
+    const int nprm = m_pParamGroup->GetNumParams();
 
-   nprm = m_pParamGroup->GetNumParams();
-   pInit = new double[nprm];
-   prm_sum = new double[nprm];
-   prm_names = new UnchangeableString[nprm];
+    // Names are copied, since excluding a parameter or observation may release the object that holds its name
+    std::vector<std::string> obsNames(static_cast<std::size_t>(nobs));
+    std::vector<std::string> prmNames(static_cast<std::size_t>(nprm));
+    for (int entryObservation = 0; entryObservation < nobs; entryObservation++) {
+        obsNames[entryObservation] = m_pObsGroup->GetObsPtr(entryObservation)->GetName();
+    }
 
-   //save intitial parameters
-   m_pParamGroup->ReadParams(pInit);
-   
-   for(i = 0; i < nobs; i++)
-   {
-      obs_sum[i] = 0.00;
-      obs_names[i] = m_pObsGroup->GetObsPtr(i)->GetName();
-   }
-   
-   for(j = 0; j < nprm; j++)
-   {
-      prm_names[j] = m_pParamGroup->GetParamPtr(j)->GetName();
-      upr = m_pParamGroup->GetParamPtr(j)->GetUpperBoundTransformed();
-      m_pParamGroup->GetParamPtr(j)->SetEstimatedValueTransformed(upr);
-      Fupr = Execute();
+    // Save initial parameters
+    std::vector<double> initialParams(static_cast<std::size_t>(nprm));
+    m_pParamGroup->ReadParams(initialParams.data());
 
-      //store computed observation values
-      for(i = 0; i < nobs; i++)
-      {
-         ObsUpr[i] = m_pObsGroup->GetObsPtr(i)->GetComputedVal(true, true);
-      }
+    // Change in the objective for each parameter, and accumulated change in each observation, between the parameter bounds
+    std::vector<double> prmSum(static_cast<std::size_t>(nprm), 0.00);
+    std::vector<double> obsSum(static_cast<std::size_t>(nobs), 0.00);
+    std::vector<double> obsUpper(static_cast<std::size_t>(nobs));
+    std::vector<double> obsLower(static_cast<std::size_t>(nobs));
 
-      lwr = m_pParamGroup->GetParamPtr(j)->GetLowerBoundTransformed();
-      m_pParamGroup->GetParamPtr(j)->SetEstimatedValueTransformed(lwr);
-      Flwr = Execute();
+    for (int entryParameter = 0; entryParameter < nprm; entryParameter++) {
+        ParameterABC* pParam = m_pParamGroup->GetParamPtr(entryParameter);
+        prmNames[entryParameter] = pParam->GetName();
 
-      //store computed observation values
-      for(i = 0; i < nobs; i++)
-      {
-         ObsLwr[i] = m_pObsGroup->GetObsPtr(i)->GetComputedVal(true, true);
-      }
+        // Evaluate at the upper bound, storing the computed observation values
+        pParam->SetEstimatedValueTransformed(pParam->GetUpperBoundTransformed());
+        const double Fupr = Execute();
+        for (int entryObservation = 0; entryObservation < nobs; entryObservation++) {
+            obsUpper[entryObservation] = m_pObsGroup->GetObsPtr(entryObservation)->GetComputedVal(true, true);
+        }
 
-      //store change in objective function
-      prm_sum[j] = fabs(Fupr - Flwr);
+        // Evaluate at the lower bound, storing the computed observation values
+        pParam->SetEstimatedValueTransformed(pParam->GetLowerBoundTransformed());
+        const double Flwr = Execute();
+        for (int entryObservation = 0; entryObservation < nobs; entryObservation++) {
+            obsLower[entryObservation] = m_pObsGroup->GetObsPtr(entryObservation)->GetComputedVal(true, true);
+        }
 
-      //accumulate changes in observation values
-      for(i = 0; i < nobs; i++)
-      {
-         obs_sum[i] += fabs(ObsUpr[i] - ObsLwr[i]);
-      }
+        // Store the change in the objective function, and accumulate the changes in the observation values
+        prmSum[entryParameter] = std::fabs(Fupr - Flwr);
+        for (int entryObservation = 0; entryObservation < nobs; entryObservation++) {
+            obsSum[entryObservation] += std::fabs(obsUpper[entryObservation] - obsLower[entryObservation]);
+        }
 
-      //restore parameter values
-      m_pParamGroup->WriteParams(pInit);
-   }/* end for() */
+        // Restore parameter values
+        m_pParamGroup->WriteParams(initialParams.data());
+    }
 
-   //perform parameter sensitivity checks
-   for(j = 0; j < nprm; j++)
-   {
-      if(prm_sum[j] <= NEARLY_ZERO)
-      {
-         sprintf(tmp1, "%s appears to be insensitive and has been set to a constant value", prm_names[j]);
-         LogError(ERR_INS_PARM, tmp1);
-         m_pParamGroup->ExcludeParam(prm_names[j]);
-      }
-   }
+    // Perform parameter sensitivity checks
+    for (int entryParameter = 0; entryParameter < nprm; entryParameter++) {
+        if (prmSum[entryParameter] <= NEARLY_ZERO) {
+            const std::string message = std::format("{} appears to be insensitive and has been set to a constant value", prmNames[entryParameter]);
+            LogError(ERR_INS_PARM, message.c_str());
+            m_pParamGroup->ExcludeParam(prmNames[entryParameter].c_str());
+        }
+    }
 
-   //perform observation sensitivity checks: phase 1, log the warning messages
-   for(i = 0; i < nobs; i++)
-   {
-      if(obs_sum[i] <= NEARLY_ZERO)
-      {
-         sprintf(tmp1, "%s appears to be insensitive and has been excluded from the calibration", obs_names[i]);
-         LogError(ERR_INS_OBS, tmp1);
-         m_pObsGroup->ExcludeObs(obs_names[i]);
-      }
-   }
-
-   delete [] pInit;
-   delete [] obs_sum;
-   delete [] prm_sum;
-   delete [] ObsUpr;
-   delete [] ObsLwr;
-   delete [] prm_names;
-   delete [] obs_names;
-} /* end CheckGlobalSensitivity() */
-
+    // Perform observation sensitivity checks
+    for (int entryObservation = 0; entryObservation < nobs; entryObservation++) {
+        if (obsSum[entryObservation] <= NEARLY_ZERO) {
+            const std::string message = std::format("{} appears to be insensitive and has been excluded from the calibration", obsNames[entryObservation]);
+            LogError(ERR_INS_OBS, message.c_str());
+            m_pObsGroup->ExcludeObs(obsNames[entryObservation].c_str());
+        }
+    }
+}
