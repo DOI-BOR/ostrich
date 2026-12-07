@@ -1,25 +1,6 @@
-/******************************************************************************
-File     : FilePair.cpp
-Author   : L. Shawn Matott and Vijaykumar Raghavan
-Copyright: 2003, L. Shawn Matott and Vijaykumar Raghavan
-
-FilePair classes are used to associate a template Ostrich input file with a
-Model input file. Keywords in the template input file are replaced with 
-properly formatted model parameter values and a valid Model input file is 
-generated. In combination with the FilePipe class, the FilePair class provides 
-the optimization and gridding algorithms with a convenient interface for 
-altering model parameters.
-
-Version History
-03-09-03    lsm   added copyright information and initial comments.
-08-20-03    lsm   created version history field and updated comments.
-08-11-04    lsm   added FilePipe class member, as part of RAM fragmentation fix
-******************************************************************************/
 #include <string.h>
-
 #include "FilePair.h"
 #include "FilePipe.h"
-
 #include "Exception.h"
 
 /******************************************************************************

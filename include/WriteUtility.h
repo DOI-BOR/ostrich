@@ -1,19 +1,3 @@
-/******************************************************************************
-File      : WriteUtility.h
-Author    : L. Shawn Matott
-Copyright : 2004, L. Shawn Matott
-
-This file provides a unifying interface for the various algorithms to write output
-both to file and to stdout.
-
-Version History
-03-08-04    lsm   created
-08-11-04    lsm   upped version, added date and time of build, added PATO and
-                  algorithm metrics support
-01-28-05    lsm   Added support for tracking algorithm status (used in 
-                  grid-computing). Added WriteGrid()
-01-01-07    lsm   upped version, added support for ModelABC
-******************************************************************************/
 #ifndef WRITE_UTILITY_H
 #define WRITE_UTILITY_H
 

@@ -1,22 +1,3 @@
-/******************************************************************************
-File      : ObservationGroup.cpp
-Author    : L. Shawn Matott and Vijaykumar Raghavan
-Copyright : 2003, L. Shawn Matott and Vijaykumar Raghavan
-
-Encapsulates the observation group, the group of observations which the 
-objective function is based upon.
-
-Version History
-06-12-03    lsm   added copyright information and initial comments.
-08-20-03    lsm   created version history field and updated comments.
-03-05-04    lsm   added ObsToken
-08-17-04    lsm   added reporting of memory allocations, ValueExtractors are
-                  now part of ObservationGroup
-10-04-04    lsm   moved observation tokens to individual observations
-01-01-07    lsm   Added copy CTOR and Read/Write routines to support Surrogate-
-                  model approach. Added ExcludeObs() subroutine to support the
-                  "hold" observations functionality.
-******************************************************************************/
 #include <string.h>
 #include <stdlib.h>
 #include <math.h>

@@ -1,14 +1,3 @@
-/******************************************************************************
-File     : DecisionModeule.h
-Author   : L. Shawn Matott
-Copyright: 2006, L. Shawn Matott
-
-When a surrogate-based approach is used, the Decision Module determines which
-of the set of models of varying complexity should be executed.
-
-Version History
-04-04-06    lsm   added copyright information and initial comments.
-******************************************************************************/
 #include <mpi.h>
 #include <stdio.h>
 #include <math.h>

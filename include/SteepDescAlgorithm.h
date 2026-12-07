@@ -1,22 +1,3 @@
-/******************************************************************************
-File      : SteepDescAlgorithm.h
-Author    : L. Shawn Matott
-Copyright : 2003, L. Shawn Matott
-
-An implementation of the Steepest Descent optimization algorithm.
-
-Version History
-08-26-03    lsm   created 
-08-17-04    lsm   RAM fragmentation fixes, metrics collection and reporting
-                  Added support for user-requested program termination
-01-01-07    lsm   Algorithm now uses abstract model base class (ModelABC).
-XX-XX-XX    lsm   Reworked to use the common Algorithm class and the new
-                  parallel (MPI) evaluation structure. The 1-D line search
-                  is now performed by evaluating a batch of candidate step
-                  sizes in parallel each round (similar in spirit to the
-                  parallel lambda-trial search used by LevenbergAlgorithm),
-                  rather than the old serial Golden-Section/Brent search.
-******************************************************************************/
 #ifndef STEEP_DESC_ALGORITHM_H
 #define STEEP_DESC_ALGORITHM_H
 

@@ -1,22 +1,3 @@
-/******************************************************************************
-File      : HydGradConstraint.cpp
-Author    : L. Shawn Matott
-Copyright : 2004, L. Shawn Matott
-
-Encapsulates a single hydraulic gradient constraint. Hydraulic gradient 
-constraints are composed of two head values which are stored in the response 
-variables group (ResponseVarGroup). The difference between these two heads is 
-the hydraulic gradient, which must be greater than or less than some constraint 
-value. The penalty is computed as the absolute value of the violation 
-of the constraint multipled by a conversion factor which converts the units of 
-the gradient violation (Length) to a cost unit (dollars). That is, the conversion
-factor specifies the cost per unit length of gradient violation.
-
-Version History
-05-12-04    lsm   created
-01-10-05    lsm   Generalized the PatoConstraintABC class and modified to interface 
-                  with abstract response variables (RespVarABC)
-******************************************************************************/
 #include <math.h>
 #include <stdio.h>
 #include <string.h>

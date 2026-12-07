@@ -1,30 +1,3 @@
-/******************************************************************************
-File     : Isotherms.h
-Author   : L. Shawn Matott
-Copyright: 2004, L. Shawn Matott
-
-Isotherm classes are used to compute isotherms using the parameters and output 
-concentrations specified in the IsothermIn.txt input file.
-
-Version History
-03-16-04    lsm   Created
-03-04-05    lsm   Added PolanyiPartition isotherm
-06-09-05    lsm   Added LangmuirPartition isotherm
-01-01-07    lsm   Added additional isotherms, the current list of options are:
-                     1.  BET Isotherm
-                     2.  Freundlich Isotherm
-                     3.  Freundlich-Partition Isotherm
-                     4.  Linear Isotherm
-                     5.  Langmuir Isotherm
-                     6.  Generalized Langmuir-Freundlich Isotherm
-                     7.  Langmuir-Partition Isotherm
-                     8.  Polanyi Isotherm
-                     9.  Polanyi-Partition Isotherm
-                     10. Toth Isotherm
-06-22-07    lsm      11. Dual-Langmuir Isotherm
-07-30-07    lsm      12. Orear Isotherm (for testing purposes only)
-                     13. McCammon Isotherm (for testing purposes only)
-******************************************************************************/
 #ifndef ISOTHERMS_H
 #define ISOTHERMS_H
 

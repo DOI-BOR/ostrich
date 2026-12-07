@@ -1,17 +1,3 @@
-/******************************************************************************
-File     : SMOOTH.h
-Author   : L. Shawn Matott
-Copyright: 2015, L. Shawn Matott
-
-Simple Multi-Objective Optimization Test Heuristic (SMOOTH).
-
-A simple random search algorithm for multi-objective optimization. It is useful
-for testing OSTRICH's underlying MO support structures.
-
-Version History
-05-30-14    lsm   added copyright information and initial comments.
-******************************************************************************/
-
 #ifndef SMOOTH_H
 #define SMOOTH_H
 

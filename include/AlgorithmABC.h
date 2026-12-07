@@ -1,17 +1,3 @@
-/******************************************************************************
-File     : AlgorithmABC.h
-Author   : L. Shawn Matott and Vijaykumar Raghavan
-Copyright: 2003, L. Shawn Matott and Vijaykumar Raghavan
-
-AlgorithmABC is a base class which defines the common interface to be used by 
-the set of optimization/calibration algorithms that make up the Ostrich program.
-
-Version History
-03-09-03    lsm   added copyright information and initial comments.
-08-20-03    lsm   created version history field and updated comments.
-03-05-04    lsm   added MAX_COUNT 
-08-13-04    lsm   converted to ABC
-******************************************************************************/
 #ifndef ALGORITHM_ABC_H
 #define ALGORITHM_ABC_H
 

@@ -1,5 +1,3 @@
-// TODO: Doc string
-
 #ifndef MODEL_WORKER_H
 #define MODEL_WORKER_H
 

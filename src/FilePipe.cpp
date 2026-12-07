@@ -1,30 +1,5 @@
-/******************************************************************************
-File     : FilePipe.cpp
-Author   : L. Shawn Matott and Vijaykumar Raghavan
-Copyright: 2003, L. Shawn Matott and Vijaykumar Raghavan
-
-FilePipe classes are used to perform operations on an input/output file pair 
-(i.e. FilePair class). Upon creation, a FilePipe reads the contents of the input
-file into RAM (as a character array). The FindAndReplace() routine then allows
-the contents of the input file to be altered. Typically, this is used to 
-replace keywords in the template input file with properly formatted model 
-parameter values. Finally, when a FilePipe is destroyed, the (possibly 
-modified) input file is written to the desired output file. In combination 
-with the FilePair class, the FilePipe class provides the optimization and 
-gridding algorithms with a convenient interface for altering model parameters.
-
-Version History
-03-05-04    lsm   FindAndReplace() no longer aborts if search string is not found
-03-09-03    lsm   added copyright information and initial comments.
-08-20-03    lsm   created version history field and updated comments.
-07-08-04    lsm   added more descriptive FindAndReplace() error message
-08-17-04    lsm   RAM fragmentation fixes
-12-10-04    lsm   Added check for existence of model output file.
-******************************************************************************/
 #include <string.h>
-
 #include "FilePipe.h"
-
 #include "Exception.h"
 #include "Utility.h"
 

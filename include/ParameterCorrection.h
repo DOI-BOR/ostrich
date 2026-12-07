@@ -1,13 +1,3 @@
-/******************************************************************************
-File     : ParameterCorrection.h
-Author   : L. Shawn Matott
-Copyright: 2012, L. Shawn Matott
-
-Intereface for external parameter correction algorithm.
-
-Version History
-09-18-12    lsm   added copyright information and initial comments.
-******************************************************************************/
 #ifndef PARAMETER_CORRECTION_H
 #define PARAMETER_CORRECTION_H
 

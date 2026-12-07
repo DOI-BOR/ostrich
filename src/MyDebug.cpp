@@ -1,15 +1,4 @@
-/******************************************************************************
-File     : MyDebug.cpp
-Author   : L. Shawn Matott
-Copyright: 2014, L. Shawn Matott
-
-Macros to aid in debugging.
-
-Version History
-10-16-2014 lsm   created from MyDebug.h
-******************************************************************************/
 #include <stdio.h>
-
 #include "MyDebug.h"
 
 void DBG_PRINT(const char *a)

@@ -1,14 +1,3 @@
-/******************************************************************************
-File      : SurrogateParameterGroup.cpp
-Author    : L. Shawn Matott
-Copyright : 2006, L. Shawn Matott
-
-Encapsulates a group of surrogate parameters. These are parameters that are
-tied to the parameters of the complex model.
-
-Version History
-04-06-06    lsm   added copyright information and initial comments.
-******************************************************************************/
 #include <string.h>
 #include <stdlib.h>
 

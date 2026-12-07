@@ -1,15 +1,3 @@
-/******************************************************************************
-File      : ResponseVar.h
-Author    : L. Shawn Matott
-Copyright : 2004, L. Shawn Matott
-
-Encapsulates a single response variable, the optimization analog of observations.
-
-Version History
-05-10-04    lsm   created
-07-08-04    lsm   added support for dynamic row and column determination
-01-10-05    lsm   Modified to inherit from abstract response variables (RespVarABC)
-******************************************************************************/
 #ifndef RESPONSE_VAR_H
 #define RESPONSE_VAR_H
 

@@ -1,14 +1,3 @@
-/******************************************************************************
-File     : AdvancedKinniburghSolver.h
-Author   : L. Shawn Matott
-Copyright: 2007, L. Shawn Matott
-
-The AdvancedKinniburghSolver class solves the non-linear Kinniburgh isotherm equation.
-See AdvancedKinniburgh.cpp for details.
-
-Version History
-03-10-10    lsm   created from KinniburghSolver.h
-******************************************************************************/
 #ifndef ADV_KINNIBURGH_SOLVER_H
 #define ADV_KINNIBURGH_SOLVER_H
 

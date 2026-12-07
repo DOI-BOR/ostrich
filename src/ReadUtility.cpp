@@ -1,4 +1,3 @@
-
 #include "ReadUtility.h"
 
 #include <algorithm>

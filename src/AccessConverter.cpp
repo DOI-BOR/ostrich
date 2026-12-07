@@ -1,13 +1,3 @@
-/******************************************************************************
-File      : AccessConverter.cpp
-Author    : Tsu-Wei Webber Chen
-Copyright : 2010, Tsu-Wei Webber Chen
-
-An implementation of Access converter.
-
-Version History
-01-25-10    tws   created 
-******************************************************************************/
 #include <string.h>
 #include <string>
 using namespace std;

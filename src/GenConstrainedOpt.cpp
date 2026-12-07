@@ -1,22 +1,3 @@
-/******************************************************************************
-File      : GenConstrainedOpt.cpp
-Author    : L. Shawn Matott
-Copyright : 2005, L. Shawn Matott
-
-Defines a general constrained optimization extension to the ObjectiveFunction class.
-
-This class supports a veriety of cost and constraint formulations, allowing users to
-define fairly generic objective functions without having to write a separate driver 
-program.
-
-This class instantiates a set of constraint classes which can be 
-combined with the system cost using a user-selected penalty method (additive penalty, 
-multiplicative penalty, etc.). Cost and constraints are made up of response variables
-which are functions of model output and/or model parameters.
-   
-Version History
-01-10-05    lsm   created
-******************************************************************************/
 #include <string.h>
 #include <math.h>
 #include <stdlib.h>

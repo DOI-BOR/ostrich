@@ -1,18 +1,3 @@
-/******************************************************************************
-File     : IsoParse.h
-Author   : L. Shawn Matott
-Copyright: 2004, L. Shawn Matott
-
-Parsing routines.
-
-Version History
-03-16-04    lsm   Created
-03-24-04    lsm   Added functions to support IsoFit program, 
-                  which drives Ostrich and internal Isotherm() model
-08-31-05    lsm   Added support for Ranges and Swarm Parameters sections
-01-01-07    lsm   Added step field to the IsoParamList so that each parameter
-                  can have it's own user-specified FD step-size.
-******************************************************************************/
 #ifndef ISO_PARSE_H
 #define ISO_PARSE_H
 

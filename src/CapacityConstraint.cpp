@@ -1,21 +1,3 @@
-/******************************************************************************
-File      : CapacityConstraint.cpp
-Author    : L. Shawn Matott
-Copyright : 2004, L. Shawn Matott
-
-Capacity constraints limit the summed value of a group of input parameters.
-(for example, limits may be placed on the total pumping rate to ensure that an 
-existing treatment plant is not overloaded). Constraint variables are 
-stored in the ParameterGroup list and are identified by the name list. The 
-penalty is computed as the absolute value of the violation of the constraint 
-multiplied by a conversion factor which converts the units of the capacity violation 
-(e.g. Length^3/Time for pumping rate) to a cost unit (dollars). That is, the 
-conversion factor specifies the  cost per unit of capacity violation.
-
-Version History
-05-12-04    lsm   created
-01-10-05    lsm   Generalized the PatoConstraintABC class
-******************************************************************************/
 #include <math.h>
 #include <stdio.h>
 #include <string.h>

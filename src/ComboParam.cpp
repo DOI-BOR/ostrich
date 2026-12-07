@@ -1,15 +1,3 @@
-/******************************************************************************
-File      : ComboParam.cpp
-Author    : L. Shawn Matott
-Copyright : 2004, L. Shawn Matott
-
-A series of classes that encapsulate various types of combinatorial parameters.
-
-Version History
-03-18-04    lsm   created
-07-08-04    lsm   integrated with ParameterABC class, added WRITE_OPT support
-08-17-04    lsm   RAM fragmentation fixes, inherits from ParameterABC
-******************************************************************************/
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>

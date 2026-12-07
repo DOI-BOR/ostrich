@@ -1,15 +1,3 @@
-/******************************************************************************
-File      : RespVarABC.h
-Author    : L. Shawn Matott
-Copyright : 2005, L. Shawn Matott
-
-Encapsulates an abstract response variable, the optimization analog of 
-observations. This base class provides a unified interface between constraint 
-and cost classes and regular and tied response variables.
-
-Version History
-01-10-05    lsm   created
-******************************************************************************/
 #ifndef RESP_VAR_ABC_H
 #define RESP_VAR_ABC_H
 
