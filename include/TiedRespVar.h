@@ -1,25 +1,3 @@
-/******************************************************************************
-File      : TiedRespVar.h
-Author    : L. Shawn Matott
-Copyright : 2005, L. Shawn Matott
-
-Contains defintions for 'tied' response variables. Tied response variables 
-are computed as functions of one or more response variables, which are read 
-from model input and/or output files. The ABC for response variable 
-encapsulates the interface used by other Ostrich modules, allowing various 
-specific tied response variable relationships (linear, exponential, etc.) to 
-be implemented as needed with minimal code change (just need to add the 
-specific tied response variable class and some additional input file parsing).
-
-These specific tied-response variable classes are supported:
-TiedRespVarLin1  : linear function of one response variable
-TiedRespVarLin2  : linear function of two response variables
-TiedRespVarWsum  : weighted sum of one or more response variables
-
-Version History
-01-10-05    lsm   Created
-01-20-05    lsm   added support for weighted sum tied resp. vars.
-******************************************************************************/
 #ifndef TIED_RESP_VAR_H
 #define TIED_RESP_VAR_H
 

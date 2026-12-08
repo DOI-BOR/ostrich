@@ -1,15 +1,3 @@
-/******************************************************************************
-File      : ResponseVar.h
-Author    : L. Shawn Matott
-Copyright : 2004, L. Shawn Matott
-
-Encapsulates a single response variable, the optimization analog of regression 
-observations.
-
-Version History
-05-10-04    lsm   created
-01-10-05    lsm   Modified to inherit from abstract response variables (RespVarABC)
-******************************************************************************/
 #include <stdio.h>
 #include <string.h>
 

@@ -1,13 +1,3 @@
-/******************************************************************************
-File     : RejectionSampler.h
-Author   : L. Shawn Matott
-Copyright: 2010, L. Shawn Matott
-
-Rejection Sampling Algorithm
-
-Version History
-06-23-10    lsm   added copyright information and initial comments.
-******************************************************************************/
 #ifndef REJECTION_SAMPLER_H
 #define REJECTION_SAMPLER_H
 

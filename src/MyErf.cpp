@@ -1,18 +1,5 @@
-/******************************************************************************
-File      : MyErf.cpp
-Author    : L. Shawn Matott
-Copyright : 2002, L. Shawn Matott
-
-Contains a function definition for the complimentray error function.
-
-Version History
-11-18-02    lsm   added copyright information and initial comments.
-08-20-03    lsm   created version history field and updated comments.
-******************************************************************************/
 #include <math.h>
-
 #include "MyErf.h"
-
 #include "MyTypes.h"
 
 /******************************************************************************

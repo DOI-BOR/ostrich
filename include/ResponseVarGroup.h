@@ -1,16 +1,3 @@
-/******************************************************************************
-File      : ResponseVarGroup.h
-Author    : L. Shawn Matott
-Copyright : 2004, L. Shawn Matott
-
-Encapsulates the response variable group, the group of response variables 
-which the objective function (and possibly constraints) is based upon. Response
-variables are to optimization, what observations are in regression/calibration.
-
-Version History
-05-10-04    lsm   created
-01-11-05    lsm   added support for tied response variables
-******************************************************************************/
 #ifndef RESPONSE_VAR_GROUP_H
 #define RESPONSE_VAR_GROUP_H
 

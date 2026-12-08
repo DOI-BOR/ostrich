@@ -1,16 +1,3 @@
-/******************************************************************************
-File     : FileList.h
-Author   : L. Shawn Matott
-Copyright: 2008, L. Shawn Matott
-
-FileList classes are used to store a collection of files that Ostrich needs to
-delete when its done running. These files are executables and and extra input
-files.  Files are deleted to conserve disk space, which is required for large
-parallel runs.
-
-Version History
-07-05-08    lsm   created
-******************************************************************************/
 #ifndef FILE_LIST_H
 #define FILE_LIST_H
 

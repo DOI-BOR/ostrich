@@ -1,24 +1,3 @@
-/******************************************************************************
-File      : ParameterGroup.h
-Author    : L. Shawn Matott and Vijaykumar Raghavan
-Copyright : 2003, L. Shawn Matott and Vijaykumar Raghavan
-
-Encapsulates a group of parameters. The optimization routines will attempt to
-find the values of the parameters that minimize the objective function.
-
-Version History
-06-12-03    lsm   added copyright information and initial comments.
-08-20-03    lsm   created version history field and updated comments.
-11-19-03    lsm   Modified to support multiple stages of unit conversion.
-07-05-04    lsm   added integer and combinatorial parameter support
-07-08-04    lsm   added tied parameter support
-11-30-04    lsm   Added support for Geometry parameters
-02-03-05    lsm   Added CheckBounds()
-01-01-07    lsm   Added ExcludeParam() subroutine to support the "hold" 
-                  parameters functionality.
-07-18-07    lsm   Added support for SuperMUSE
-******************************************************************************/
-
 #ifndef PARAMETER_GROUP_H
 #define PARAMETER_GROUP_H
 

@@ -1,31 +1,3 @@
-/****************************************************************************
-File      : PumpAndTreat.cpp
-Author    : L. Shawn Matott
-Copyright : 2004, L. Shawn Matott
-
-Defines a pump-and-treat optimization extension to the ObjectiveFunction class.
-
-This class will support the following Pump-and-Treat objectives:
-   Minimze the pumping rate
-   Minimize the cost of pumping
-   Minimize the cost of installation and pumping
-   Minimize the cost of installation, pumping and treatment
-
-Additionally, this class instantiates a set of constraint classes which can be 
-added as a penalty to the objective function using a user-defined method 
-(additive penalty, multiplicative penalty, etc.). The following constraints are
-supported:
-   Hydraulic gradient constraint which contain the plume
-   Drawdown constraints which limit pumping rates
-   Particle capture constraints which ensure plume cature
-   Capacity constraints which limit total of a set of parameters
-   
-Version History
-05-07-04    lsm   created
-01-10-05    lsm   Generalized the PatoConstraintABC class and modified to interface 
-                  with abstract response variables (RespVarABC)
-03-21-05    lsm   Added support for Mayer cost formulation.
-******************************************************************************/
 #include <string.h>
 #include <math.h>
 #include <stdlib.h>

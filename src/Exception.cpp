@@ -1,27 +1,3 @@
-/******************************************************************************
-File     : Exception.cpp
-Author   : L. Shawn Matott
-Copyright: 2003, L. Shawn Matott
-
-Defines the various kinds of errors that can occur along with a convenient 
-C-style interface for reporting and recovering from such errors.
-
-Version History
-03-09-03    lsm   added copyright information and initial comments.
-08-20-03    lsm   created version history field and updated comments.
-03-24-04    lsm   added MemCheck() function.
-07-08-04    lsm   added Jacobian errror, added GetParameterByName()
-08-17-04    lsm   Now limiting the number of error messages stored in the log. 
-                  User abort error was added, added GetTiedParameterByName()
-12-10-04    lsm   Error file is now deleted prior to program execution
-10-19-05    lsm   Added support for BGA and GRID programs
-01-01-07    lsm   Added five more error codes:
-                     ERR_BAD_WGHT --> invalid observation weight
-                     ERR_INS_PARM --> insensitive parameter
-                     ERR_INS_OBS  --> insensitive observation
-                     ERR_CONTINUE --> the error message is a continutation of a previous msg
-07-13-07    lsm   Added SuperMUSE error code (ERR_SMUSE) and SuperMUSE cleanup.
-******************************************************************************/
 #include <mpi.h>
 #include <stdio.h>
 #include <string.h>

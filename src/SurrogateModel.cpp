@@ -1,15 +1,3 @@
-/******************************************************************************
-File     : SurrogateModel.cpp
-Author   : L. Shawn Matott
-Copyright: 2006, L. Shawn Matott
-
-The SurrogateModel class encapsulates the interaction of the Ostrich 
-optimization tools with externally executed groundwater modeling programs that
-are simpler versions of the standard (complex) model.
-
-Version History
-04-04-06    lsm   added copyright information and initial comments.
-******************************************************************************/
 #include <mpi.h>
 #include <string.h>
 #include <stdlib.h>

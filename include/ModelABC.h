@@ -1,13 +1,3 @@
-/******************************************************************************
-File     : ModelABC.h
-Author   : L. Shawn Matott
-Copyright: 2006, L. Shawn Matott
-
-Abstract Base Class for models
-
-Version History
-04-04-06    lsm   added copyright information and initial comments.
-******************************************************************************/
 #ifndef MODEL_ABC_H
 #define MODEL_ABC_H
 

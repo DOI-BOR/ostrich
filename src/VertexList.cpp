@@ -1,15 +1,3 @@
-/******************************************************************************
-File      : VertexList.cpp
-Author    : L. Shawn Matott
-Copyright : 2004, L. Shawn Matott
-
-Encapsulates a list of vertices which make up a geometric shape. Two kinds of
-vertex lists are defined, one contains constant values for all vertices, while
-the other (augmented) list can contain parameters in place of actual values.
-
-Version History
-11-29-04    lsm   Created
-******************************************************************************/
 #include "VertexList.h"
 #include "ParameterABC.h"
 #include "TiedParamABC.h"

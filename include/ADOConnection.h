@@ -1,13 +1,3 @@
-/******************************************************************************
-File     : ADOConnection.h
-Author   : Tsu-Wei Webber Chen
-Copyright: 2010, Tsu-Wei Webber Chen
-
-ADOConnection connects to an ADO.NET database.
-
-Version History
-01-25-10    twc   Created file.
-******************************************************************************/
 #ifndef ADO_CONNECTION_H
 #define ADO_CONNECTION_H
 

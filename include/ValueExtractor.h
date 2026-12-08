@@ -1,18 +1,3 @@
-/******************************************************************************
-File      : ValueExtractor.h
-Author    : L. Shawn Matott and Vijaykumar Raghavan
-Copyright : 2003, L. Shawn Matott and Vijaykumar Raghavan
-
-This class uses the instructions in the observation file to read an output file
-of the model program.
-
-Version History
-06-12-03    lsm   added copyright information and initial comments.
-08-20-03    lsm   created version history field and updated comments.
-03-05-04    lsm   added PSO, fixed filename parse error in obs. parse
-                  added support for alternative tokens
-08-11-04    lsm   made into a linked list to reduce file I/O
-******************************************************************************/
 #ifndef VALUE_EXTRACTOR_H
 #define VALUE_EXTRACTOR_H
 

@@ -1,14 +1,3 @@
-/******************************************************************************
-File      : FortranSupportUtilities.h
-Author    : L. Shawn Matott
-Copyright : 2011, L. Shawn Matott
-
-C-style routines to help with various pre- and post-processing tasks.
-
-Version History
-03-17-11    lsm   created
-******************************************************************************/
-
 #ifndef FORTRAN_SUPPORT_UTILITIES
 #define FORTRAN_SUPPORT_UTILITIES
 #include "MyHeaderInc.h"

@@ -1,17 +1,3 @@
-/******************************************************************************
-File     : SuperMUSE.cpp
-Author   : L. Shawn Matott
-Copyright: 2007, L. Shawn Matott
-
-The SuperMUSE class interfaces Ostrich with the EPA SuperMUSE cluster computing 
-system; namely via the Java-based RepeatTasker program.  The two programs 
-interface via a simple file-based communication strategy, where the 
-presence/absence of certain files serve as a handshaking mechanism 
-(see SuperMUSE.h for details).
-
-Version History
-07-13-07    lsm   added copyright information and initial comments.
-******************************************************************************/
 #include <string.h>
 #include <stdlib.h>
 #include <stdio.h>

@@ -1,13 +1,3 @@
-/******************************************************************************
-File      : NetCDFConverter.cpp
-Author    : Tsu-Wei Webber Chen
-Copyright : 2010, Tsu-Wei Webber Chen
-
-An implementation of NetCDF converter.
-
-Version History
-02-15-10    tws   created 
-******************************************************************************/
 #include <string.h>
 #include <string>
 using namespace std;

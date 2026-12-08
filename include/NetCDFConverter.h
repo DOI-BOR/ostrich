@@ -1,13 +1,3 @@
-/******************************************************************************
-File     : AccessConverter.h
-Author   : Tsu-Wei Webber Chen
-Copyright: 2010, Tsu-Wei Webber Chen
-
-NetCDFConverter deals with Network Common Data Form files.
-
-Version History
-02-15-10    twc   Created file.
-******************************************************************************/
 #ifndef NETCDF_CONVERTER_H
 #define NETCDF_CONVERTER_H
 

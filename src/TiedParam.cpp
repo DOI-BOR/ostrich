@@ -1,35 +1,3 @@
-/******************************************************************************
-File      : TiedParam.cpp
-Author    : L. Shawn Matott
-Copyright : 2004, L. Shawn Matott
-
-Definition of various 'tied' parameters. Tied parameters are variables in the 
-model which are computed from the values of one or more model parameters. The 
-ABC for the tied parameters encapsulates the interface used by other Ostrich 
-modules, allowing various specific tied parameter relationships (linear, 
-exponential, etc.) to be implemented as needed with minimal code change (just 
-need to add the specific tied parameter class and some additional input file
-parsing).
-
-These specific tied-parameter classes are supported:
-TiedParamLin1         : linear function of one parameter
-TiedParamLin2         : linear function of two parameters
-TiedParamExp          : exponential function of one parameter
-TiedParamLog          : logarithmic function of one parameter
-TiedDistXY            : distance between two (x,y) parameters
-TiedSimpleParamRatio  : ratio of two parameters (ax + b) / (cy + d)
-TiedComplexParamRatio : complex ratio of three parameters
-      (a*x*y*z + b*x*y + c*x*z + d*y*z + e*x + f*y + g*z + h) / 
-      (i*x*y*z + j*x*y + k*x*z + l*y*z + m*x + n*y + o*z + p)
-TiedParamConstant     : parameter is assigned a constant value
-TiedParamWsum  : weighted sum of one or more parameters
-
-Version History
-07-07-04    lsm   Created
-09-13-04    lsm   added distance (TiedDistXY)
-01-01-07    lsm   added ratios (TiedParamSimpleRatio and TiedParamComplexRatio)
-08-06-09    lsm   added constants
-******************************************************************************/
 #include <math.h>
 #include <stdio.h>
 #include <string.h>

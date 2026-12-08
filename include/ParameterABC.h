@@ -1,19 +1,3 @@
-/******************************************************************************
-File      : ParameterABC.h
-Author    : L. Shawn Matott
-Copyright : 2004, L. Shawn Matott
-
-Encapsulates a parameter. Parameters are variables in the model which are to 
-be calibrated.
-
-Version History
-06-12-03    lsm   added copyright information and initial comments.
-08-20-03    lsm   created version history field and updated comments.
-11-25-03    lsm   Modified to support multiple stages of unit conversion.
-07-05-04    lsm   added integer and combinatorial parameter support
-12-02-04    lsm   made ConvertInVal() a required member function
-03-03-05    lsm   Added support for ON/OFF parameter threshold
-******************************************************************************/
 #ifndef PARAMETER_ABC_H
 #define PARAMETER_ABC_H
 

@@ -1,30 +1,3 @@
-/******************************************************************************
-File     : IsoFit.cpp
-Author   : L. Shawn Matott
-Copyright: 2004, L. Shawn Matott
-
-Isoterhm model. Provides a text interface for the set of Isotherms that 
-make up the IsoFit and Isotherm programs.
-
-Version History
-03-16-04    lsm   Created
-03-24-04    lsm   Removed printf() statements
-08-17-04    lsm   Added printing of RAM allocations
-03-04-05    lsm   Added Polanyi-Partition isotherm
-06-09-05    lsm   Added Langmuir-partition isotherm
-01-01-07    lsm   Added additional isotherms, the current list of options are:
-                     1.  BET Isotherm
-                     2.  Freundlich Isotherm
-                     3.  Freundlich-Partition Isotherm
-                     4.  Linear Isotherm
-                     5.  Langmuir Isotherm
-                     6.  Generalized Langmuir-Freundlich Isotherm
-                     7.  Langmuir-Partition Isotherm
-                     8.  Polanyi Isotherm
-                     9.  Polanyi-Partition Isotherm
-                     10. Toth Isotherm
-06-22-07    lsm      11. Dual-Langmuir Isotherm
-******************************************************************************/
 #include <stdlib.h>
 #include <stdio.h>
 #include <string.h>

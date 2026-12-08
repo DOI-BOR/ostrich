@@ -1,15 +1,3 @@
-/******************************************************************************
-File      : QuadTree.h
-Author    : L. Shawn Matott
-Copyright : 2004, L. Shawn Matott
-
-Encapsulates a Quadtree. A set of parameters whose values at each level of the
-tree are evenly spaced between an upper and lower limit.
-
-Version History
-03-12-04    lsm   created
-08-17-04    lsm   RAM fragmentation fixes, Added reporting of memory allocations
-******************************************************************************/
 #ifndef QUAD_TREE_H
 #define QUAD_TREE_H
 

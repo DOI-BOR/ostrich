@@ -1,20 +1,5 @@
-/******************************************************************************
-File     : FileList.cpp
-Author   : L. Shawn Matott
-Copyright: 2008, L. Shawn Matott
-
-FileList classes are used to store a collection of files that Ostrich needs to
-delete when its done running. These files are executables and and extra input
-files.  Files are deleted to conserve disk space, which is required for large
-parallel runs.
-
-Version History
-07-05-08    lsm   created
-******************************************************************************/
 #include <string.h>
-
 #include "FileList.h"
-
 #include "Utility.h"
 #include "Exception.h"
 

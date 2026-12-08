@@ -1,13 +1,3 @@
-/******************************************************************************
-File      : Tokens.h
-Author    : L. Shawn Matott
-Copyright : 2006, L. Shawn Matott
-
-Contains a list of parsing tokens.
-
-Version History
-05-16-06    lsm   created
-******************************************************************************/
 #ifndef TOKENS_H
 #define TOKENS_H
 

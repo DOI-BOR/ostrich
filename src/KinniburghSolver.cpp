@@ -1,14 +1,3 @@
-/******************************************************************************
-File     : KinniburghSolver.cpp
-Author   : L. Shawn Matott
-Copyright: 2007, L. Shawn Matott
-
-The KinniburghSolver class solves the non-linear Kinniburgh isotherm equation.
-See Kinniburgh.cpp for details.
-
-Version History
-07-28-07    lsm   added copyright information and initial comments.
-******************************************************************************/
 #include <string.h>
 
 #include "KinniburghSolver.h"

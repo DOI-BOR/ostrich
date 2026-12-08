@@ -1,39 +1,3 @@
-/******************************************************************************
-File      : SteepDescAlgorithm.cpp
-Author    : L. Shawn Matott
-Copyright : 2003, L. Shawn Matott
-
-An implementation of the Steepest Descent optimization algorithm.
-
-The Steepest Descent algorithm is a first-order optimization algorithm which
-utilizes the negative of the gradient to determine the search direction. This
-implementation has been reworked to utilize the common Algorithm base class
-and the new parallel (MPI) evaluation structure that is also used by
-GeneticAlgorithm and LevenbergAlgorithm.
-
-Each iteration proceeds in two parallel batch phases:
-  1. Gradient phase: the gradient is estimated via finite differences, with
-     all of the perturbed parameter sets solved in a single parallel batch
-     (reusing the same CalculateJacobianParameters()/CalculateJacobian2()
-     helpers used by LevenbergAlgorithm).
-  2. Line search phase: rather than the legacy serial Golden-Section/Brent
-     search (which evaluates one trial point at a time and therefore cannot
-     make use of more than one MPI worker), a batch of candidate step sizes
-     is evaluated in parallel each round. If the best candidate lies at the
-     edge of the tried range, the batch is regenerated further in that
-     direction (a pattern directly analogous to the parallel lambda-trial
-     search used by LevenbergAlgorithm); otherwise the interior optimum is
-     accepted and the outer iteration completes.
-
-Version History
-08-26-03    lsm   created 
-08-17-04    lsm   RAM fragmentation fixes, metrics collection and reporting
-                  Added support for user-requested program termination
-01-01-07    lsm   Algorithm now uses abstract model base class (ModelABC).
-XX-XX-XX    lsm   Reworked to use the common Algorithm class and the new
-                  parallel (MPI) evaluation structure.
-******************************************************************************/
-
 // Include the class header
 #include "SteepDescAlgorithm.h"
 

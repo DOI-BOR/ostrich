@@ -1,13 +1,3 @@
-/******************************************************************************
-File      : FortranSupportUtilities.cpp
-Author    : L. Shawn Matott
-Copyright : 2011, L. Shawn Matott
-
-C-style routines to help with various pre- and post-processing tasks.
-
-Version History
-03-17-11    lsm   created
-******************************************************************************/
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>

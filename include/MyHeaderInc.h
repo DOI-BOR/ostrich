@@ -1,15 +1,3 @@
-/******************************************************************************
-File     : MyHeaderInc.h
-Author   : L. Shawn Matott
-Copyright: 2016, L. Shawn Matott
-
-A universal include file for header files. To help avoid cyclic declarations 
-this is the only header file (apart from parent abstract base class definitions) 
-that should be included by another header file.
-
-Version History
-11-30-2016  lsm   created
-******************************************************************************/
 #ifndef MY_HEADER_INC_H
 #define MY_HEADER_INC_H
 

@@ -1,21 +1,3 @@
-/******************************************************************************
-File      : DrawdownConstraint.cpp
-Author    : L. Shawn Matott
-Copyright : 2004, L. Shawn Matott
-
-Encapsulates a single drawdown constraint. Drawdown constraints are composed of 
-the initial and current head values and are enforced at user-specified locations 
-as specified in the response variables group (ResponseVarGroup). The difference 
-between the initial and current heads is the drawdown, which must be greater than 
-or less than some constraint value. The penalty is computed as the absolute value 
-of the violation of the constraint multipled by a conversion factor which converts 
-the units of the drawdown violation  (Length) to a cost unit (dollars). That is, 
-the conversion factor specifies the cost per unit length of drawdown violation.
-
-Version History
-05-12-04    lsm   created
-01-10-05    lsm   Generalized the PatoConstraintABC class
-******************************************************************************/
 #include <math.h>
 #include <stdio.h>
 #include <string.h>

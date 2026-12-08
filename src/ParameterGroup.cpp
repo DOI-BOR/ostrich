@@ -1,27 +1,3 @@
-/******************************************************************************
-File      : ParameterGroup.cpp
-Author    : L. Shawn Matott and Vijaykumar Raghavan
-Copyright : 2003, L. Shawn Matott and Vijaykumar Raghavan
-
-Encapsulates a group of parameters. The optimization routines will attempt to
-find the values of the parameters that minimize the objective function.
-
-Version History
-06-12-03    lsm   added copyright information and initial comments.
-08-20-03    lsm   created version history field and updated comments.
-11-19-03    lsm   Modified to support multiple stages of unit conversion.
-07-05-04    lsm   added integer and combinatorial parameter support
-07-08-04    lsm   added tied parameter support
-07-09-04    lsm   added CheckTemplateFiles() to check for parameters that are 
-                  not in any template files
-12-01-04    lsm   Added support for Geometry parameters. Also added support for
-                  random initialization of parameters.
-10-19-05    lsm   Added CheckBounds(). Replaced rand() with MyRand()
-01-01-07    lsm   Added ExcludeParam() subroutine to support the "hold" 
-                  parameters functionality. Added two new tied parameter types 
-                  to support ratios: TiedParamSimpleRatio and TiedParamComplexRatio.
-07-18-07    lsm   Added support for SuperMUSE
-******************************************************************************/
 #include <math.h>
 #include <string.h>
 #include <time.h>

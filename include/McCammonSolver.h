@@ -1,16 +1,3 @@
-/******************************************************************************
-File     : McCammonSolver.h
-Author   : L. Shawn Matott
-Copyright: 2007, L. Shawn Matott
-
-The McCammonSolver class solves the non-linear McCammon equation for handling
-errors in both variables (q and C).
-
-See McCammon.cpp for details.
-
-Version History
-07-28-07    lsm   added copyright information and initial comments.
-******************************************************************************/
 #ifndef MCCAMMON_SOLVER_H
 #define MCCAMMON_SOLVER_H
 

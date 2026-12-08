@@ -1,14 +1,3 @@
-/******************************************************************************
-File      : Interpolator.h
-Author    : L. Shawn Matott and James Craig
-Copyright : 2004, L. Shawn Matott and James Craig
-
-A class that uses radial basis function to interpolates the value at a given 
-point, based on known values at a finite set of points.
-
-Version History
-05-25-04    lsm   created
-******************************************************************************/
 #ifndef INTERPOLATOR_H
 #define INTERPOLATOR_H
 
