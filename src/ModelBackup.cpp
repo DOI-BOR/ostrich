@@ -1,21 +1,3 @@
-/******************************************************************************
-File     : ModelBackup.cpp
-Author   : L. Shawn Matott and Vijaykumar Raghavan
-Copyright: 2003, L. Shawn Matott and Vijaykumar Raghavan
-
-The ModelBackup class stores and restores snapshots of the Parameter and 
-Observation Groups of the Model. This class is convenient for algorithms such
-as simulated annealing, which must make several trial moves from the same 
-starting point before settling on the best move.  Additionally, the backup 
-class is useful for finite difference computations, which must perterb 
-model parameters without adversely affecting the overall optimization process.
-
-Version History
-03-09-03    lsm   added copyright information and initial comments.
-08-20-03    lsm   created version history field and updated comments.
-08-13-04    lsm   distinguished between semi and full restore functionality.
-01-01-07    lsm   ModelBackup now uses an abstract model base class (ModelABC).
-******************************************************************************/
 #include "ModelBackup.h"
 #include "ModelABC.h"
 #include "ResponseVarGroup.h"

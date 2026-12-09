@@ -1,13 +1,3 @@
-/******************************************************************************
-ile      : ADOConnection.cpp
-Author    : Tsu-Wei Webber Chen
-Copyright : 2010, Tsu-Wei Webber Chen
-
-An implementation of ADO.NET connection.
-
-Version History
-08-01-07    tws   created 
-******************************************************************************/
 #include "ADOConnection.h"
 
 #ifdef _WIN32

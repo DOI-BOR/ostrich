@@ -1,16 +1,3 @@
-/******************************************************************************
-File     : OrearSolver.cpp
-Author   : L. Shawn Matott
-Copyright: 2007, L. Shawn Matott
-
-he OrearSolver class solves the non-linear Orear equation for handling
-errors in both variables (q and C).
-
-See Orear.cpp for details.
-
-Version History
-07-28-07    lsm   added copyright information and initial comments.
-******************************************************************************/
 #include <string.h>
 
 #include "OrearSolver.h"

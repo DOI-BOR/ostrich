@@ -1,14 +1,3 @@
-/******************************************************************************
-File     : MyComlpex.h
-Author   : James Craig
-Copyright: 2004, James Craig
-
-A complex number class, courtesy James Craig.
-
-Version History
-08-20-04    lsm   added to project
-01-28-05    lsm   added support for IRIX/GMAKE environment
-******************************************************************************/
 #ifndef MY_COMPLEX_H
 #define MY_COMPLEX_H
 

@@ -1,17 +1,3 @@
-/******************************************************************************
-File      : Observation.h
-Author    : L. Shawn Matott and Vijaykumar Raghavan
-Copyright : 2003, L. Shawn Matott and Vijaykumar Raghavan
-
-Encapsulates a single observation point.
-
-Version History
-06-12-03    lsm   added copyright information and initial comments.
-08-20-03    lsm   created version history field and updated comments.
-10-04-04    lsm   each observation can be assigned a different token
-01-01-07    lsm   added copy CTOR and Reconfigure() routines to support Surrogate-
-                  model approach
-******************************************************************************/
 #ifndef OBSERVATION_H
 #define OBSERVATION_H
 

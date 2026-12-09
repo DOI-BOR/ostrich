@@ -1,11 +1,3 @@
-/******************************************************************************
-File      : ConstraintABC.h
-Author    : L. Shawn Matott 
-Copyright : 2016, L. Shawn Matott
-
-Version History
-11-29-16    lsm   added copyright information and initial comments.
-******************************************************************************/
 #ifndef CONSTRAINT_ABC_H
 #define CONSTRAINT_ABC_H
 

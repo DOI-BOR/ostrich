@@ -1,16 +1,3 @@
-/******************************************************************************
-File      : GemoetryUtility.cpp
-Author    : L. Shawn Matott
-Copyright : 2004, L. Shawn Matott
-
-This file contains a bunch of useful c-style computational geometry routines, 
-ranging from point-in-polygon determination to point-to-polygon distance 
-calculations.
-
-Version History
-05-12-04    lsm   created
-12-02-04    lsm   Added intersection tests and additional distance calclations
-******************************************************************************/
 #include <math.h>
 
 #include "GeometryUtility.h"

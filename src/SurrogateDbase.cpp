@@ -1,13 +1,3 @@
-/******************************************************************************
-File     : SurrogateDbase.cpp
-Author   : L. Shawn Matott
-Copyright: 2006, L. Shawn Matott
-
-Manages a database of model runs.
-
-Version History
-04-18-06    lsm   added copyright information and initial comments.
-******************************************************************************/
 #include <mpi.h>
 #include <stdio.h>
 #include <math.h>

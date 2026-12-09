@@ -1,25 +1,3 @@
-/******************************************************************************
-File      : Parameter.cpp
-Author    : L. Shawn Matott and Vijaykumar Raghavan
-Copyright : 2003, L. Shawn Matott and Vijaykumar Raghavan
-
-Encapsulates various types of parameters. Parameters are variables in the model 
-which are to be calibrated or optimized. Five parameter classes are defined:
-   RealParam : continously varying parameters
-   IntParam  : discrete (integer) parameters
-   ComboIntParam : integer combinations
-   ComboDblParam : real (double) combinations
-   ComboStrParam : text (string) combinations
-
-Version History
-06-12-03    lsm   added copyright information and initial comments.
-08-20-03    lsm   created version history field and updated comments.
-11-25-03    lsm   Modified to support multiple stages of unit conversion.
-03-05-04    lsm   replaced magic # with NEARLY_ZERO
-07-05-04    lsm   Added ParameterABC to wrap functionality of all param. types
-01-05-05    lsm   Replaced truncation with round-up in IntParam::SetEstVal()
-03-03-05    lsm   Added support for ON/OFF parameter threshold
-******************************************************************************/
 #include <math.h>
 #include <cmath>
 #include <stdio.h>

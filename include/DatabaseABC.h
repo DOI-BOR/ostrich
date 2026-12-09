@@ -1,15 +1,3 @@
-/******************************************************************************
-File     : DatabaseABC.h
-Author   : L. Shawn Matott
-Copyright: 2010, L. Shawn Matott
-
-Encapsulates an interface to database conversion classes developed by Webber Chen.
-The conversion classes allow Ostrich to link with models that use database I/O 
-instead of text files.
-
-Version History
-02-09-10    lsm   created
-******************************************************************************/
 #ifndef DATABASE_ABC_H
 #define DATABASE_ABC_H
 

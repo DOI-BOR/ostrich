@@ -1,16 +1,3 @@
-/******************************************************************************
-File     : StatUtility.cpp
-Author   : L. Shawn Matott and Vijaykumar Raghavan
-Copyright: 2003, L. Shawn Matott and Vijaykumar Raghavan
-
-StatUtility contains C routines that assist in statistical calculations.
-
-Version History
-06-19-03    lsm   added copyright information and initial comments.
-08-20-03    lsm   created version history field and updated comments.
-03-05-04    lsm   replaced magic # with NEARLY_ZERO
-01-01-07    lsm   Added Durbin-Watson and runs tests.
-******************************************************************************/
 #include <string.h>
 #include <math.h>
 

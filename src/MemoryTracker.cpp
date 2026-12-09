@@ -1,15 +1,4 @@
-/******************************************************************************
-File     : MemoryTracker.cpp
-Author   : L. Shawn Matott
-Copyright: 2013, L. Shawn Matott
-
-Track memory usage of sub-routines.
-
-Version History
-01-29-13    lsm   added copyright information and initial comments.
-******************************************************************************/
 #include "MemoryTracker.h"
-
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>

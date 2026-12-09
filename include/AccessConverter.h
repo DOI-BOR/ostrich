@@ -1,13 +1,3 @@
-/******************************************************************************
-File     : AccessConverter.h
-Author   : Tsu-Wei Webber Chen
-Copyright: 2010, Tsu-Wei Webber Chen
-
-AccessConverter deals with Microsoft Access files.
-
-Version History
-01-25-10    twc   Created file.
-******************************************************************************/
 #ifndef ACCESS_CONVERTER_H
 #define ACCESS_CONVERTER_H
 

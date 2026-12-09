@@ -1,18 +1,3 @@
-/******************************************************************************
-File      : Observation.cpp
-Author    : L. Shawn Matott and Vijaykumar Raghavan
-Copyright : 2003, L. Shawn Matott and Vijaykumar Raghavan
-
-Encapsulates a single observation point.
-
-Version History
-06-12-03    lsm   added copyright information and initial comments.
-08-20-03    lsm   created version history field and updated comments.
-07-08-04    lsm   added break statements to all switch() cases
-08-17-04    lsm   added reporting of memory allocations
-01-01-07    lsm   added copy CTOR and Reconfigure() routines to support Surrogate-
-                  model approach
-******************************************************************************/
 #include <stdio.h>
 #include <string.h>
 #include <iostream>

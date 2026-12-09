@@ -1,5 +1,3 @@
-// TODO: doc string
-
 #include "ModelWorker.h"
 #include "Exception.h"
 

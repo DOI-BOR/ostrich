@@ -1,13 +1,3 @@
-/******************************************************************************
-File      : LatinHypercube.h
-Author    : L. Shawn Matott
-Copyright : 2006, L. Shawn Matott
-
-Encapsulates a lating hypercube sampling strategy for initializing populations.
-
-Version History
-06-14-06    lsm   created
-******************************************************************************/
 #ifndef LATIN_HYPERCUBE_H
 #define LATIN_HYPERCUBE_H
 

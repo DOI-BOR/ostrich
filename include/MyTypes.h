@@ -1,30 +1,3 @@
-/******************************************************************************
-File     : MyTypes.h
-Author   : L. Shawn Matott
-Copyright: 2003, L. Shawn Matott
-
-This file contains various type defintions that are used by multiple header 
-files.
-
-Version History
-02-09-04    lsm   added copyright information and initial comments.
-03-05-04    lsm   added PSO
-03-24-04    lsm   added PSO-LevMar hybrid
-07-08-04    lsm   added HUGE log values
-01-18-05    lsm   Addded support for Generalized Constrained Optimization (GCOP)
-11-07-05    lsm   Added support for GRID, VSA, CSA, BGA, and status reporting
-                  (used in grid computing). Also added PATO support for Mayer 
-                  and RS Means cost functions.
-01-01-07    lsm   Additional types for finte difference increments were defined.
-                  The complete list of types are:
-                     1. FD_RANGE_REL : step size is range-relative
-                     2. FD_VALUE_REL : step size is relative to current value
-                     3. FD_ABSOLUTE  : absolute step size
-                     4. FD_OPTIMAL   : compute optimal at run-time
-01-01-07    lsm   Added a population initialization type for Latin Hypercube Sampling
-                  Added an n-dimensional point struct, used by RBF when in 
-                  Surrogate-Model mode.
-******************************************************************************/
 #ifndef MY_TYPES_H
 #define MY_TYPES_H
 #include <float.h> //for DBL_MAX

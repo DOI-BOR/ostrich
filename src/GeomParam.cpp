@@ -1,38 +1,3 @@
-/******************************************************************************
-File      : GeomParam.cpp
-Author    : L. Shawn Matott
-Copyright : 2004, L. Shawn Matott
-
-Encapsulates a 'geometry' parameter. Geometry parameters are variables in the model 
-which are composed on one or more spatial vertices. The ABC for the geometry 
-parameters encapsulates the interface used by other Ostrich modules, allowing 
-various specific geometry parameter relationships (line3, poly2, poly3, etc.) to be 
-implemented as needed with minimal code change (just need to add the specific 
-geometry parameter class and some additional input file parsing). The purpose of a
-geometry parameter is to facilitate changes to geometric model properties as part of
-a calibration or optimization exercise. Ostrich will ensure that all geometry parameters
-are topologically correct in that:
-   1) vertices will be automatically inserted if elements overlap
-   2) if a given ordering of vertices is not valid, the polygon vertices will be 
-   randomly reordered until a valid polygon is found
-
-These specific geometry-parameter classes are supported:
-
-GeomParamLine3 : a polyline containing a set of (x,y,z) values, where (x,y) are 
-the spatial coordinates and z is a non-geometric value (i.e. head). When 
-vertices are inserted, the z-value of the new vertex is interpolated.
-
-GeomParamPoly3  : a polygon containing a set of (x,y,z) values, where (x,y) are 
-the spatial coordinates and z is a non-geometric value (i.e. head). When 
-vertices are inserted, the z-value of the new vertex is interpolated.
-
-GeomParamPoly2  : a polygon containing a set of (x,y) values, where (x,y) are 
-the spatial coordinates.
-
-Version History
-11-29-04    lsm   Created
-10-19-05    lsm   Replaced calls to rand() with MyRand()
-******************************************************************************/
 #include <math.h>
 #include <stdio.h>
 #include <string.h>

@@ -1,17 +1,5 @@
-/******************************************************************************
-File      : SuperMuseUtility.cpp
-Author    : L. Shawn Matott
-Copyright : 2007, L. Shawn Matott
-
-This file contains a c-style interface to the global SuperMUSE instance.
-
-Version History
-07-16-07    lsm   Created.
-******************************************************************************/
 #include "SuperMuseUtility.h"
-
 #include "ModelABC.h"
-
 #include "SuperMUSE.h"
 
 /* -------------------------------

@@ -1,24 +1,3 @@
-/******************************************************************************
-File      : ParticleCaptureConstraint.cpp
-Author    : L. Shawn Matott
-Copyright : 2004, L. Shawn Matott
-
-Particle capture constraints require that the location of a given particle be
-within a well or within the original plume extents at the end of the planning 
-horizon. These are specfied as (X,Y) pairs in the response variable group along
-with a polygon that defines the plume geometry. At the end of the planning period,
-a point-in-polygon test is performed to determine if the particle is in violation
-of the capture/containment constraint. The penalty is computed as the square of 
-the distance from the particle to the nearest plume boundary multiplied by a 
-conversion factor which converts units from (Length^2) to cost (dollars).
-Therefore, the conversion factor is the cost per unit violation of the particle
-capture constraint.
-
-Version History
-05-12-04    lsm   created
-01-10-05    lsm   Generalized the PatoConstraintABC class and modified to interface 
-                  with abstract response variables (RespVarABC)
-******************************************************************************/
 #include <math.h>
 #include <stdio.h>
 #include <string.h>

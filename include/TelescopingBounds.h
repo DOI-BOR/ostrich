@@ -1,13 +1,3 @@
-/******************************************************************************
-File      : TelescopingBounds.h
-Author    : L. Shawn Matott
-Copyright : 2012, L. Shawn Matott
-
-Encapsulates a group of functions for dynamically adjusting parameter bounds.
-
-Version History
-12-12-12    lsm   added copyright information and initial comments.
-******************************************************************************/
 #ifndef TELESCOPING_BOUNDS_H
 #define TELESCOPING_BOUNDS_H
 

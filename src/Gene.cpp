@@ -1,19 +1,3 @@
-/******************************************************************************
-File     : Gene.cpp
-Author   : L. Shawn Matott and Vijaykumar Raghavan
-Copyright: 2003, L. Shawn Matott and Vijaykumar Raghavan
-
-A Gene is an encoded design variable. A sequence of Genes is the major compnent
-of the Chromosome, which in turn makes up the contents of a ChromosomePool. 
-Various Genetic Algorithm operations can be performed on a Gene, including 
-Random Instantiation, Crossover, Mutation and Cloning.
-
-Version History
-03-09-03    lsm   added copyright information and initial comments.
-08-20-03    lsm   created version history field and updated comments.
-08-17-04    lsm   RAM fragmentation fixes, metrics collection
-10-19-05    lsm   Replaced rand() with MyRand()
-******************************************************************************/
 #include <stdlib.h>
 #include <stdio.h>
 #include <math.h>

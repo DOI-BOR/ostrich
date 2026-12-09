@@ -1,18 +1,3 @@
-/******************************************************************************
-File      : GeneralConstraint.cpp
-Author    : L. Shawn Matott
-Copyright : 2004, L. Shawn Matott
-
-Encapsulates a single general constraint. General constraints are specified in 
-the response variables group (ResponseVarGroup). The penalty is computed as the 
-absolute value of the violation of the constraint multipled by a conversion factor 
-which converts the units of the violation to a cost unit (dollars). That is, 
-the conversion factor specifies the cost per unit of violation.
-
-Version History
-05-12-04    lsm   created
-01-10-05    lsm   Class now interfaces with abstract resp. variables (RespVarABC)
-******************************************************************************/
 #include <math.h>
 #include <stdio.h>
 #include <string.h>

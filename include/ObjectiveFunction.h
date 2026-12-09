@@ -1,19 +1,3 @@
-/******************************************************************************
-File      : ObjectiveFunction.h
-Author    : L. Shawn Matott and Vijaykumar Raghavan
-Copyright : 2003, L. Shawn Matott and Vijaykumar Raghavan
-
-Computes the objective function, which can either be weighted sum of squared 
-errors (WSSE) or sum of the absolute weighted error (SAWE).
-
-Version History
-06-12-03    lsm   added copyright information and initial comments.
-08-20-03    lsm   created version history field and updated comments.
-03-05-04    lsm   added GetObjFuncStr()
-07-08-04    lsm   added WriteSetup() to base class
-08-17-04    lsm   added reporting of memory allocations
-01-10-05    lsm   removed some unused member variables
-******************************************************************************/
 #ifndef OBJECTIVE_FUNCTION_H
 #define OBJECTIVE_FUNCTION_H
 

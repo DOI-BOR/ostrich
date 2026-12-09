@@ -1,15 +1,3 @@
-/******************************************************************************
-File      : QuadTree.cpp
-Author    : L. Shawn Matott
-Copyright : 2004, L. Shawn Matott
-
-Encapsulates a quad tree; a set of parameters whose values at each level of the
-tree are evenly spaced between an upper and lower limit.
-
-Version History
-03-12-04    lsm   created
-08-17-04    lsm   RAM fragmentation fixes, Added reporting of memory allocations
-******************************************************************************/
 #include <stdio.h>
 #include <math.h>
 

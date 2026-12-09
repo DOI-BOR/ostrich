@@ -1,18 +1,3 @@
-/******************************************************************************
-File      : ResponseVarGroup.cpp
-Author    : L. Shawn Matott
-Copyright : 2004, L. Shawn Matott
-
-Encapsulates the response variable group, the group of response variables 
-which the objective function (and possibly constraints) is based upon. Response
-variables are to optimization, what observations are in regression/calibration.
-
-Version History
-05-10-04    lsm   created
-01-11-05    lsm   added support for tied response variables
-01-20-05    lsm   added support for weighted sum tied resp. vars.
-01-01-07    lsm   Revised ValueExtractor CTOR interface. 
-******************************************************************************/
 #include <string.h>
 #include <stdlib.h>
 
