@@ -1018,7 +1018,7 @@ values, which are solved with the samples as the base point (the last sample), a
 LevenbergAlgorithm::LoopState LevenbergAlgorithm::StartAnalysis(const std::vector<double>& lowerValues, const std::vector<double>& upperValues) {
 
     // Write the information to the primary log file
-    WriteSetup2("LevenbergAlgorithm", m_ExecCmd, m_pObjFunc->GetObjFuncStr(), m_pParamGroup->GetNumParams(), m_pParamGroup->GetNumTiedParams());
+    WriteSetup2("LevenbergAlgorithm", m_ExecCmd, m_pObjFunc->GetObjFuncStr(), m_pParamGroup->GetNumParams(), m_pParamGroup->GetNumTiedParams(), GetNumObservations());
     WriteStartingMetrics();
 
     // Get the initial values out of the parameter group

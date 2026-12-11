@@ -88,6 +88,7 @@ public:
 
     // Define public functions
     ObservationGroup* GetObsGroupPtr();                                             // Function to get the observation group pointer
+    int GetNumObservations();                                                       // Number of observations (0 if no observation group)
     ParameterGroup* GetParamGroupPtr();                                             // Function to get the parameter group pointer
     void PerformParameterCorrections();                                             // Function to correct any parameters
     //void   CheckGlobalSensitivity(void);                                          // Function to check the gobal sensitivity

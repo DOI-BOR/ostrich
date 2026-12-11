@@ -894,7 +894,7 @@ void ParticleSwarm::StartAnalysis() {
     const int numberOfParameters = m_pParamGroup->GetNumParams();
 
     // Write the information to the primary log file
-    WriteSetup2("ParticleSwarm", m_ExecCmd, m_pObjFunc->GetObjFuncStr(), m_pParamGroup->GetNumParams(), m_pParamGroup->GetNumTiedParams());
+    WriteSetup2("ParticleSwarm", m_ExecCmd, m_pObjFunc->GetObjFuncStr(), m_pParamGroup->GetNumParams(), m_pParamGroup->GetNumTiedParams(), GetNumObservations());
     WriteStartingMetrics();
 
     // Generate the remaining swarm positions

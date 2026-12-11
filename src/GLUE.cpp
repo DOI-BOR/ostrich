@@ -128,7 +128,7 @@ void GLUE::Optimize(void) {
     int numberOfParameters = m_pParamGroup->GetNumParams();
 
     // Write the information to the primary log file
-    WriteSetup2("GLUE", m_ExecCmd, m_pObjFunc->GetObjFuncStr(), numberOfParameters, m_pParamGroup->GetNumTiedParams());
+    WriteSetup2("GLUE", m_ExecCmd, m_pObjFunc->GetObjFuncStr(), numberOfParameters, m_pParamGroup->GetNumTiedParams(), GetNumObservations());
     WriteStartingMetrics();
 
     // Main loop. Each iteration generates and solves a batch of SamplesPerIter samples.
