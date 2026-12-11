@@ -467,7 +467,7 @@ void DDSAU::Optimize(void) {
     ConfigureWorkers(std::vector<int>(numberOfMpiProcesses, 0));
 
     // Write the information to the primary log file
-    WriteSetup2("DDSAU", m_ExecCmd, m_pObjFunc->GetObjFuncStr(), numberOfParameters, m_pParamGroup->GetNumTiedParams());
+    WriteSetup2("DDSAU", m_ExecCmd, m_pObjFunc->GetObjFuncStr(), numberOfParameters, m_pParamGroup->GetNumTiedParams(), GetNumObservations());
     WriteStartingMetrics();
 
     // Delete the results of previous searches, unless they are being revised

@@ -595,6 +595,15 @@ ObservationGroup* Algorithm::GetObsGroupPtr() {
 }
 
 /**************************************************************************************************************************************************************
+GetNumObservations()
+
+Returns the number of observations, or 0 if no observation group exists (e.g. user-defined objective functions)
+**************************************************************************************************************************************************************/
+int Algorithm::GetNumObservations() {
+    return (m_pObsGroup != nullptr) ? m_pObsGroup->GetNumObs() : 0;
+}
+
+/**************************************************************************************************************************************************************
 GetParamGroupPtr()
 
 Returns the parameter group pointer.

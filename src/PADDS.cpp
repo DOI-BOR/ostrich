@@ -235,7 +235,7 @@ void PADDS::BeginAnalysis(void) {
     ConfigureWorkers(solveCounts);
 
     // Write the information to the primary log file
-    WriteSetup2(m_SetupName, m_ExecCmd, m_pObjFunc->GetObjFuncStr(), m_num_dec, m_pParamGroup->GetNumTiedParams());
+    WriteSetup2(m_SetupName, m_ExecCmd, m_pObjFunc->GetObjFuncStr(), m_num_dec, m_pParamGroup->GetNumTiedParams(), GetNumObservations());
     WriteStartingMetrics();
 }
 

@@ -140,7 +140,7 @@ void BisectionAlgorithm::Optimize(void) {
 
     // Start a clean analysis
     // Write the information to the primary log file
-    WriteSetup2("BisectionAlgorithm", m_ExecCmd, m_pObjFunc->GetObjFuncStr(), m_pParamGroup->GetNumParams(), m_pParamGroup->GetNumTiedParams());
+    WriteSetup2("BisectionAlgorithm", m_ExecCmd, m_pObjFunc->GetObjFuncStr(), m_pParamGroup->GetNumParams(), m_pParamGroup->GetNumTiedParams(), GetNumObservations());
     WriteStartingMetrics();
 
     // Get the current parameter values, and the bounds of each parameter

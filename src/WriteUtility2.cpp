@@ -71,7 +71,7 @@ WriteSetup()
 
 Write out Ostrich Setup
 ******************************************************************************/
-void WriteSetup2(std::string algorithmName, std::string modelName, std::string objectiveName, int numberOfParamters, int numberOfTiedParameters) {
+void WriteSetup2(std::string algorithmName, std::string modelName, std::string objectiveName, int numberOfParamters, int numberOfTiedParameters, int numberOfObservations) {
    
    // Create the filename
    std::string fileName = "OstOutput0.txt";
@@ -89,12 +89,12 @@ void WriteSetup2(std::string algorithmName, std::string modelName, std::string o
    outputStream << disclaimer;
 
    outputStream << "Ostrich Setup\n";
-   outputStream << "Model                  : " + algorithmName + "\n";
-   outputStream << "Algorithm              : " + modelName + "\n";
-   outputStream << "Objective Function     : " + objectiveName;
+   outputStream << "Model                  : " + modelName + "\n";
+   outputStream << "Algorithm              : " + algorithmName + "\n";
+   outputStream << "Objective Function     : " + objectiveName + "\n";
    outputStream << "Number of Parameters   : " + std::to_string(numberOfParamters) + "\n";
    outputStream << "Number of Tied Params  : " + std::to_string(numberOfTiedParameters) + "\n";
-   outputStream << "Number of Observations : \n";
+   outputStream << "Number of Observations : " + std::to_string(numberOfObservations) + "\n";
    outputStream << "\n";
    outputStream.close();
 
@@ -102,12 +102,12 @@ void WriteSetup2(std::string algorithmName, std::string modelName, std::string o
    std::cout << disclaimer;
 
    std::cout << "Ostrich Setup\n";
-   std::cout << "Model                  : " + algorithmName + "\n";
-   std::cout << "Algorithm              : " + modelName + "\n";
-   std::cout << "Objective Function     : " + objectiveName;
+   std::cout << "Model                  : " + modelName + "\n";
+   std::cout << "Algorithm              : " + algorithmName + "\n";
+   std::cout << "Objective Function     : " + objectiveName + "\n";
    std::cout << "Number of Parameters   : " + std::to_string(numberOfParamters) + "\n";
    std::cout << "Number of Tied Params  : " + std::to_string(numberOfTiedParameters) + "\n";
-   std::cout << "Number of Observations : \n";
+   std::cout << "Number of Observations : " + std::to_string(numberOfObservations) + "\n";
    std::cout << "\n";
 
 
@@ -142,8 +142,8 @@ Write out Ostrich Setup
                        int numberOfTiedParameters) {
 
       fprintf(pFile, "Ostrich Setup\n");
-      fprintf(pFile, "Model                  : %s\n", algorithmName);
-      fprintf(pFile, "Algorithm              : %s\n", modelName);
+      fprintf(pFile, "Model                  : %s\n", modelName);
+      fprintf(pFile, "Algorithm              : %s\n", algorithmName);
       fprintf(pFile, "Objective Function     : %s\n", objectiveName);
       fprintf(pFile, "Number of Parameters   : %d\n", std::to_string(numberOfParamters));
       fprintf(pFile, "Number of Tied Params  : %d\n", std::to_string(numberOfTiedParameters));

@@ -1070,7 +1070,7 @@ generation 0. The population is evaluated by Optimize().
 void GeneticAlgorithm::StartAnalysis() {
 
     // Write the information to the primary log file
-    WriteSetup2("GeneticAlgorithm", m_ExecCmd, m_pObjFunc->GetObjFuncStr(), m_pParamGroup->GetNumParams(), m_pParamGroup->GetNumTiedParams());
+    WriteSetup2("GeneticAlgorithm", m_ExecCmd, m_pObjFunc->GetObjFuncStr(), m_pParamGroup->GetNumParams(), m_pParamGroup->GetNumTiedParams(), GetNumObservations());
     WriteStartingMetrics();
 
     // Initialize the sample matrix for the first solve
