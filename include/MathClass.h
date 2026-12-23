@@ -1,5 +1,5 @@
-#ifndef STATS_CLASS_H
-#define STATS_CLASS_H
+#ifndef MATH_CLASS_H
+#define MATH_CLASS_H
 
 // Include standard classes
 #include <limits>
@@ -96,4 +96,167 @@ void WriteJacobianSection(std::ostream& out, const JacobianRecord& record, std::
 std::optional<JacobianRecord> ReadJacobianSection(std::span<const std::string> lines);
 
 
-#endif /* STATS_CLASS_H */
+/**************************************************************************************************************************************************************
+Regression statistics
+
+Functions used by the RegressionStatistics algorithm to compute statistics of a model about a set of parameter values. None of them run the model: the
+algorithm solves the model and passes the results in.
+
+Notation used throughout:
+- n is the number of observations and p the number of parameters included in the statistics.
+- J is the n x p Jacobian matrix of the transformed and weighted simulated observations, J[i][j] = d(simulated i) / d(parameter j). The weights are already
+  part of J, so the normal matrix is simply J^T J.
+- Residuals are transformed and weighted, measured - simulated, as squared by the WSSE objective function.
+**************************************************************************************************************************************************************/
+
+// A matrix stored as rows: matrix[row][column]
+using Matrix = std::vector<std::vector<double>>;
+
+//---------------------------------------------------------------------------------------------------------------------------------------------------------
+// Finite differences
+//---------------------------------------------------------------------------------------------------------------------------------------------------------
+
+// Forward difference step of a parameter for the range-relative, value-relative and absolute increment types. The step is rounded so that value + step is
+// exactly representable, which reduces round-off in the derivative.
+double FiniteDifferenceStep(FiniteDiffIncType incrementType, double increment, double value, double lowerBound, double upperBound, double minimumIncrement);
+
+// Rounds a step so that value + step is exactly representable (a technique from Numerical Recipes)
+double RoundStepToValue(double value, double step);
+
+// Search for the optimal finite difference step of one parameter (Yager, 2004, "Effects of Model Sensitivity and Nonlinearity on Nonlinear Regression of
+// Ground-Water Flow", equations 4 and 5). Each round of the search needs the objective at value + step and value - step.
+struct OptimalStepSearch {
+    double value = 0.0;                                                          // Parameter value the step is found for
+    double initialStep = 0.0;                                                    // First guess, also used whenever the search fails
+    double step = 0.0;                                                           // Current step
+    double change = 1.0;                                                         // Change in the step over the last round
+    int rounds = 0;                                                              // Rounds completed
+    bool finished = false;                                                       // true once the step is final
+};
+
+OptimalStepSearch StartOptimalStepSearch(double value);                         // Starts a search with the initial guess for the step
+bool ContinueOptimalStepSearch(OptimalStepSearch& search);                      // true if another round is needed. Finishes the search otherwise.
+void UpdateOptimalStepSearch(OptimalStepSearch& search, double baseObjective,   // Updates the step from the objectives of one round
+                             double upperObjective, double lowerObjective);
+
+// Jacobian of the simulated observations from the residuals at the base point and at each perturbed point (one perturbed point per parameter). Since a
+// residual is measured - simulated, the change in the simulated value is the residual at the base point minus the residual at the perturbed point.
+Matrix ForwardDifferenceJacobian(const std::vector<double>& baseResiduals, const std::vector<std::vector<double>>& perturbedResiduals,
+                                 const std::vector<double>& steps);
+
+//---------------------------------------------------------------------------------------------------------------------------------------------------------
+// Insensitive observations and parameters
+//---------------------------------------------------------------------------------------------------------------------------------------------------------
+
+std::vector<bool> FindInsensitiveRows(const Matrix& jacobian);                  // Observations whose row of the Jacobian is ~0
+std::vector<bool> FindInsensitiveColumns(const Matrix& jacobian);               // Parameters whose column of the Jacobian is ~0
+bool IsCompletelyInsensitive(const Matrix& jacobian);                           // true if every entry of the Jacobian is ~0
+
+// Copies of a matrix or vector without the rows, columns or entries flagged as held
+Matrix RemoveHeldRowsAndColumns(const Matrix& matrix, const std::vector<bool>& heldRows, const std::vector<bool>& heldColumns);
+std::vector<double> RemoveHeldEntries(const std::vector<double>& values, const std::vector<bool>& held);
+
+//---------------------------------------------------------------------------------------------------------------------------------------------------------
+// Matrix algebra
+//---------------------------------------------------------------------------------------------------------------------------------------------------------
+
+Matrix MultiplyMatrices(const Matrix& left, const Matrix& right);               // left x right
+std::vector<double> MultiplyMatrixVector(const Matrix& matrix, const std::vector<double>& vector); // matrix x vector
+std::optional<Matrix> InvertMatrix(const Matrix& matrix);                       // Inverse of a square matrix, or nothing if it is singular
+Matrix NormalMatrix(const Matrix& jacobian);                                    // J^T J, also known as the Fisher information matrix
+double Dot(const std::vector<double>& left, const std::vector<double>& right);  // Sum of the products of matching entries
+
+//---------------------------------------------------------------------------------------------------------------------------------------------------------
+// Parameter statistics
+//---------------------------------------------------------------------------------------------------------------------------------------------------------
+
+Matrix CovarianceMatrix(const Matrix& inverseNormal, double variance);           // variance * (J^T J)^-1
+Matrix CorrelationMatrix(const Matrix& covariance);                              // covariance[i][j] / sqrt(covariance[i][i] * covariance[j][j])
+
+// Linear confidence interval of each parameter, using Student's t-distribution
+struct ConfidenceIntervals {
+    std::vector<double> lower;                                                   // Lower limit of each parameter (transformed)
+    std::vector<double> upper;                                                   // Upper limit of each parameter (transformed)
+};
+ConfidenceIntervals ParameterConfidenceIntervals(const std::vector<double>& estimates, const Matrix& covariance, int degreesOfFreedom,
+                                                 double confidencePercent);
+
+// Scaled sensitivities (Hill, 1998, "Methods and Guidelines for Effective Model Calibration", equations 9 to 11)
+struct Sensitivities {
+    Matrix scaled;                                                               // Dimensionless scaled sensitivities, n x p
+    Matrix onePercent;                                                           // One-percent scaled sensitivities, n x p
+    std::vector<double> composite;                                               // Composite scaled sensitivity of each parameter
+};
+Sensitivities ScaledSensitivities(const Matrix& jacobian, const Matrix& unweightedJacobian, const std::vector<double>& estimates);
+
+//---------------------------------------------------------------------------------------------------------------------------------------------------------
+// Fit of the model to the observations
+//---------------------------------------------------------------------------------------------------------------------------------------------------------
+
+double SumOfSquares(const std::vector<double>& values);                          // Sum of the squared values
+double PearsonCorrelation(const std::vector<double>& x, const std::vector<double>& y); // Correlation coefficient of two equal-length series
+
+// Alternative measures of model fit used for model selection
+struct ModelSelectionCriteria {
+    double AIC = 0.0;                                                            // Akaike information criterion
+    double AICc = 0.0;                                                           // Corrected Akaike information criterion
+    double AICu = 0.0;                                                           // Corrected unbiased Akaike criterion
+    double BIC = 0.0;                                                            // Bayesian information criterion
+    double HQ = 0.0;                                                             // Hannan and Quinn's criterion
+    bool correctedComputed = false;                                              // false if there are too few degrees of freedom for AICc and AICu
+};
+ModelSelectionCriteria CalculateModelSelectionCriteria(double objective, int numberOfObservations, int numberOfParameters);
+
+// Normal probability plot of the residuals (Hill, 1998, page 23)
+struct NormalProbabilityPlot {
+    std::vector<double> orderedResiduals;                                        // Residuals sorted from smallest to largest (y coordinates)
+    std::vector<double> expectedResiduals;                                       // Expected standard normal order statistics (x coordinates)
+    double correlationSquared = 0.0;                                             // R2N, the squared correlation of the two
+};
+NormalProbabilityPlot CalculateNormalProbabilityPlot(const std::vector<double>& residuals);
+
+//---------------------------------------------------------------------------------------------------------------------------------------------------------
+// Influence of each observation (Yager, 1998, "Detecting influential observations in non-linear regression modeling of groundwater flow", WRR 34)
+//---------------------------------------------------------------------------------------------------------------------------------------------------------
+
+Matrix HatMatrix(const Matrix& jacobian, const Matrix& inverseNormal);          // J (J^T J)^-1 J^T, n x n (Yager equation 6)
+Matrix ChangeMatrix(const Matrix& jacobian, const Matrix& inverseNormal);       // (J^T J)^-1 J^T, p x n (Yager, after Belsley)
+
+// Cook's D of each observation (Yager equation 5)
+struct CooksDistance {
+    std::vector<double> distance;                                                // Cook's D of each observation
+    std::vector<double> leverage;                                                // Leverage of each observation (diagonal of the hat matrix)
+    double distanceThreshold = 0.0;                                              // An observation is influential if its D is above this
+    double leverageThreshold = 0.0;                                              // An observation has high leverage if it is above this (the average)
+    int numberInfluential = 0;                                                   // Observations above the distance threshold
+    int numberHighLeverage = 0;                                                  // Observations above the leverage threshold
+};
+CooksDistance CalculateCooksDistance(const std::vector<double>& residuals, const Matrix& hat, double variance, int numberOfParameters);
+
+// DFBETAS of each observation and parameter (Yager equations 11 to 13)
+struct Dfbetas {
+    Matrix values;                                                               // DFBETAS, n x p
+    double threshold = 0.0;                                                      // A value is influential if its magnitude is above this
+    int numberInfluential = 0;                                                   // Observations influential for at least one parameter
+};
+Dfbetas CalculateDfbetas(const std::vector<double>& residuals, const Matrix& hat, const Matrix& change, double variance);
+
+//---------------------------------------------------------------------------------------------------------------------------------------------------------
+// Nonlinearity (Christensen and Cooley, 1999, "Evaluation of confidence intervals for a steady-state leaky aquifer model", AWR 22, equations 4 to 7, with
+// the parameter sets of Cooley and Naff, 1990, TWRI 3-B4, equation 5.6-14)
+//---------------------------------------------------------------------------------------------------------------------------------------------------------
+
+// Parameter sets at which the model is solved for the Beale and Linssen measures: two per parameter, one either side of the estimates
+Matrix NonlinearitySampleParameters(const std::vector<double>& estimates, const Matrix& covariance, double fStatistic);
+
+struct NonlinearityMeasures {
+    double beale = 0.0;                                                          // Beale's measure (N)
+    double linssen = 0.0;                                                        // Linssen's measure (M^2)
+    double nonlinearThreshold = 0.0;                                             // Above this the model is non-linear
+    double linearThreshold = 0.0;                                                // Below this the model is effectively linear
+};
+NonlinearityMeasures CalculateNonlinearityMeasures(const Matrix& jacobian, const std::vector<double>& estimates, const std::vector<double>& simulated,
+                                                   const Matrix& sampleParameters, const Matrix& sampleSimulated, double variance, double fStatistic);
+
+
+#endif /* MATH_CLASS_H */

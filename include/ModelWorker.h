@@ -29,7 +29,12 @@
 #include "WriteUtility2.h"
 
 
-enum OBJECTIVE_TYPE { single, multi };
+// What each model solve returns to the primary worker
+enum OBJECTIVE_TYPE {
+	single,		// One objective: the objective function value
+	multi,		// One objective per observation group: the WSSE of the group (multi-objective algorithms)
+	residuals	// One objective per observation: its weighted residual, weight x (measured - simulated) (regression statistics)
+};
 
 /******************************************************************************
 class ModelWorker
@@ -41,7 +46,7 @@ public:
 	ModelWorker(bool bMPI);
 	void Destroy(void);
 	double ExecuteSingle(void);
-	std::vector<double> ExecuteMulti(void);			// Solve the model and return the WSSE of each observation group
+	std::vector<double> ExecuteMulti(void);			// Solve the model and return its objectives: the WSSE of each observation group (multi) or the residual of each observation (residuals)
 	//double DisklessExecute(void);					// Todo: reimplement this
 	void PreserveBestModel(bool preserveBest);
 	void PreserveArchiveModel();
