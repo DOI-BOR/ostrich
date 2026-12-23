@@ -4,52 +4,21 @@ SRC_DIR   	:= ../src
 INCLUDE_DIR 	:= ../include
 SRC_FILES_CPP	:= $(wildcard $(SRC_DIR)/*.cpp)
 
-# Disk based MPI stub files
-MPI_DISK_INCLUDE := ../extern/stubs/disk
-MPI_DISK_SRC := ../extern/stubs/disk
-DISK_FILES_C	:= $(wildcard $(MPI_DISK_SRC)/*.c)
-
-# Memory based MPI stub files
-MPI_MEM_INCLUDE := ../extern/stubs/memory
-MPI_MEM_SRC := ../extern/stubs/memory
-MEM_FILES_C	:= $(wildcard $(MPI_MEM_SRC)/*.c)
-
 
 all:
 	-@ echo ""
 	-@ echo "Must specify a target"
-	-@ echo "   ICC : Serial compile with Intel compiler stack"
-	-@ echo "   GCC : Serial compile with GCC compiler stack"
-	-@ echo "   ICC_MPI : MPI compile with Intel compiler stack"
-	-@ echo "   GCC_MPI : MPI compile with GCC compiler stack"
-	-@ echo "   GCC_DB : Serial compile with GCC compiler stack with disk based MPI"
-	-@ echo "   ICC_DB : Serial compile with Intel compiler stack with disk based MPI"
+	-@ echo "   ICC : Compile with Intel compiler stack"
+	-@ echo "   GCC : Compile with GCC compiler stack"
 	-@ echo ""
 
 
-ICC_MPI:	$(SRC_FILES_CPP) $(SRC_FILES_C)
-	mpiicpc -std=c++20 -I$(INCLUDE_DIR) $(SRC_FILES_CPP) -o OstrichMPI
-	rm -f *.o
-
-GCC_MPI:	$(SRC_FILES_CPP) $(SRC_FILES_C)
-	mpic++ -I$(INCLUDE_DIR) $(SRC_FILES_CPP) -std=c++20 -o OstrichMPI
-	rm -f *.o
-
 ICC:	$(SRC_FILES_CPP) $(SRC_FILES_C)
-	icc  -std=c++20 -I$(INCLUDE_DIR) -I$(MPI_MEM_INCLUDE) $(SRC_FILES_CPP) $(MEM_FILES_C) -o Ostrich
+	mpiicpx -std=c++20 -O3 -fp-model=precise -I$(INCLUDE_DIR) $(SRC_FILES_CPP) -o OstrichMPI
 	rm -f *.o
 
 GCC:	$(SRC_FILES_CPP) $(SRC_FILES_C)
-	g++ -I$(INCLUDE_DIR) -I$(MPI_MEM_INCLUDE) $(SRC_FILES_CPP) $(MEM_FILES_C) -std=c++20 -o Ostrich
-	rm -f *.o
-
-
-GCC_DB:	$(SRC_FILES_CPP) $(SRC_FILES_C)
-	g++ -I$(INCLUDE_DIR) -I$(MPI_DISK_INCLUDE) $(SRC_FILES_CPP) $(DISK_FILES_C) -std=c++20 -o OstrichDB
-	rm -f *.o
-
-ICC_DB:	$(SRC_FILES_CPP) $(SRC_FILES_C)
-	icc -std=c++20 -I$(INCLUDE_DIR) -I$(MPI_DISK_INCLUDE) $(SRC_FILES_CPP) $(DISK_FILES_C) -o OstrichDB
+	mpic++ -O3 -I$(INCLUDE_DIR) $(SRC_FILES_CPP) -std=c++20 -o OstrichMPI
 	rm -f *.o
 
 clean:
