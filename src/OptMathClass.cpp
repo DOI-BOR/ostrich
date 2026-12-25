@@ -9,6 +9,12 @@ functionality provided by the Algorithm base class.
 // Include the class header
 #include "OptMathClass.h"
 
+// Include C++ classes
+#include <format>                                                       // std::format, for describing the settings
+
+// Include custom classes
+#include "WriteUtility2.h"                                              // FormatRoundTrip, for writing values exactly
+
 /**************************************************************************************************************************************************************
 CTOR
 
@@ -60,6 +66,42 @@ void OptMathClass2::WriteMetrics(FILE* pFile) {
     fprintf(pFile, "Finite Difference Mimumum Increment : %E\n", m_MinInc);
     fprintf(pFile, "Gradient Evals     : %d\n", m_GradCount);
     fprintf(pFile, "Derivative Evals   : %d\n", m_DiffCount);
+}
+
+/**************************************************************************************************************************************************************
+DescribeSettings()
+
+Describes the finite difference settings on one line, with single spaces between the words. A warm start compares the description with the one saved by the
+previous run to report changed settings.
+**************************************************************************************************************************************************************/
+std::string OptMathClass2::DescribeSettings(void) {
+
+    // Name of the increment type, as used in the input file
+    std::string incrementType = "range-relative";
+    if (m_DiffIncType == FD_VALUE_REL) { incrementType = "value-relative"; }
+    else if (m_DiffIncType == FD_ABSOLUTE) { incrementType = "absolute"; }
+
+    // The increment of each parameter is followed by the smallest allowable increment
+    return std::format("{} {} minimum {}", incrementType, FormatRoundTrip(m_DiffInc), m_MinInc);
+}
+
+/**************************************************************************************************************************************************************
+GetCounters()
+
+Returns the run-time metrics, so that they can be saved in a checkpoint.
+**************************************************************************************************************************************************************/
+OptMathClass2::Counters OptMathClass2::GetCounters(void) {
+    return { m_GradCount, m_DiffCount };
+}
+
+/**************************************************************************************************************************************************************
+SetCounters()
+
+Sets the run-time metrics from a checkpoint, so that they continue from the previous run.
+**************************************************************************************************************************************************************/
+void OptMathClass2::SetCounters(const Counters& counters) {
+    m_GradCount = counters.gradients;
+    m_DiffCount = counters.derivatives;
 }
 
 /**************************************************************************************************************************************************************
