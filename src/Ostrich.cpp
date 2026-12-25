@@ -15,6 +15,7 @@
 #include "LevenbergAlgorithm.h"
 #include "GridAlgorithm.h"
 #include "GeneticAlgorithm.h"
+#include "RegressionStatistics.h"
 #include "ParticleSwarm.h"
 #include "DDSAlgorithm.h"
 #include "PDDSAlgorithm.h"
@@ -157,11 +158,11 @@ int main(int argc, StringType argv[])
          BIS_Program(argc, argv);
          break;
       }/* end case(BIS_PROGRAM) */
-   //   case(STATS_PROGRAM) : 
-   //   {
-   //      STATS_Program(argc, argv);
-   //      break;
-   //   }/* end case(STATS_PROGRAM) */
+      case(STATS_PROGRAM) :
+      {
+         RegressionStatistics_Program(argc, argv);
+         break;
+      }/* end case(STATS_PROGRAM) */
    //   case(JACOBIAN_PROGRAM) : 
    //   {
    //      Jacobian_Program(argc, argv);
