@@ -179,7 +179,7 @@ void GridAlgorithm::Optimize(void) {
     int numberOfParameters = m_pParamGroup->GetNumParams();
 
     // Write the information to the primary log file
-    WriteSetup2("GridAlgorithm", m_ExecCmd, m_pObjFunc->GetObjFuncStr(), numberOfParameters, m_pParamGroup->GetNumTiedParams());
+    WriteSetup2("GridAlgorithm", m_ExecCmd, m_pObjFunc->GetObjFuncStr(), numberOfParameters, m_pParamGroup->GetNumTiedParams(), GetNumObservations());
     WriteStartingMetrics();
 
     // Main optimization loop. Each iteration evaluates a batch ("mini-grid") of grid points.

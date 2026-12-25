@@ -126,7 +126,7 @@ void BEERS::Optimize(void) {
     ConfigureWorkers(solveCounts);
 
     // Write the information to the primary log file
-    WriteSetup2("BEERS", m_ExecCmd, m_pObjFunc->GetObjFuncStr(), numberOfParameters, m_pParamGroup->GetNumTiedParams());
+    WriteSetup2("BEERS", m_ExecCmd, m_pObjFunc->GetObjFuncStr(), numberOfParameters, m_pParamGroup->GetNumTiedParams(), GetNumObservations());
     WriteStartingMetrics();
 
     // Generate the random first sample and store the search space information

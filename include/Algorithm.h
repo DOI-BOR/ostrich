@@ -92,6 +92,7 @@ public:
     ObjectiveFunction* GetObjFuncPtr();                                             // Gets the objective function
     void PerformParameterCorrections();                                             // Applies the parameter corrections, if any are defined
     int GetNumDigitsOfPrecision() { return m_Precision; }                           // Gets the number of digits used when writing values
+    int GetNumObservations();                                                       // Number of observations (0 if now observation groups)
 
     //=========================================================================================================================================================
     // Objective function

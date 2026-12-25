@@ -223,7 +223,7 @@ void RegressionStatistics::CalculateStatistics() {
     }
 
     // Write the setup to the output file
-    WriteSetup2("RegressionStatistics", m_ExecCmd, m_pObjFunc->GetObjFuncStr(), m_pParamGroup->GetNumParams(), m_pParamGroup->GetNumTiedParams());
+    WriteSetup2("RegressionStatistics", m_ExecCmd, m_pObjFunc->GetObjFuncStr(), m_pParamGroup->GetNumParams(), m_pParamGroup->GetNumTiedParams(), GetNumObservations());
 
     // Each solve returns the weighted residual of every observation. Configure the workers for this.
     int numberOfMpiProcesses;

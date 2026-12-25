@@ -343,7 +343,7 @@ void PDDSAlgorithm::Optimize(void) {
     if (!m_bWarmStart) {
         // Start a clean analysis
         // Write the information to the primary log file
-        WriteSetup2("PDDSAlgorithm", m_ExecCmd, m_pObjFunc->GetObjFuncStr(), numberOfParameters, m_pParamGroup->GetNumTiedParams());
+        WriteSetup2("PDDSAlgorithm", m_ExecCmd, m_pObjFunc->GetObjFuncStr(), numberOfParameters, m_pParamGroup->GetNumTiedParams(), GetNumObservations());
         WriteStartingMetrics();
     }
 

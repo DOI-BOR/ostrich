@@ -93,7 +93,7 @@ void SCEUA::Optimize(void) {
     ConfigureWorkers(solveCounts);
 
     // Write the information to the primary log file
-    WriteSetup2("SCEUA", m_ExecCmd, m_pObjFunc->GetObjFuncStr(), m_pParamGroup->GetNumParams(), m_pParamGroup->GetNumTiedParams());
+    WriteSetup2("SCEUA", m_ExecCmd, m_pObjFunc->GetObjFuncStr(), m_pParamGroup->GetNumParams(), m_pParamGroup->GetNumTiedParams(), GetNumObservations());
     WriteStartingMetrics();
 
     m_CurIter = 0;

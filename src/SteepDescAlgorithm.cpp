@@ -202,7 +202,7 @@ void SteepDescAlgorithm::Optimize(void) {
     ConfigureWorkers(solveCounts);
 
     // Write setup and starting metrics
-    WriteSetup2("SteepestDescent", m_ExecCmd, m_pObjFunc->GetObjFuncStr(), m_pParamGroup->GetNumParams(), m_pParamGroup->GetNumTiedParams());
+    WriteSetup2("SteepestDescent", m_ExecCmd, m_pObjFunc->GetObjFuncStr(), m_pParamGroup->GetNumParams(), m_pParamGroup->GetNumTiedParams(), GetNumObservations());
     WriteStartingMetrics();
 
     // Get the initial parameter values and bounds out of the parameter group
