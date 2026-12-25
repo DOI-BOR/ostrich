@@ -78,18 +78,21 @@ std::vector<std::vector<std::vector<double>>> ReadWorkerFiles(int numberOfWorker
 		workerFile.open(filePath, std::ios::in);
 		
 		// Read each line and extract information
-		int lineCounter = 0;
 		std::string line;
 		while (std::getline(workerFile, line)) {
-			if (lineCounter > 0) {				
-				// Append the line into the vector for the file
-				workerSolves.push_back(ParseLineToDoubles(line));
-
+			// Every solve starts with its number, which separates it from a header line
+			const std::vector<std::string> tokens = SplitTokens(line);
+			if (tokens.empty()) {
+				continue;
 			}
 
-			// Increment the line counter
-			lineCounter++;
-
+			if (ParseInt(tokens[0])) {
+				// Append the line into the vector for the file
+				workerSolves.push_back(ParseLineToDoubles(line));
+			} else {
+				// A header starts a new run. If an earlier run used the same folder, its solves come first and are not part of this analysis.
+				workerSolves.clear();
+			}
 		}
 
 		// Close the worker file
