@@ -1,7 +1,7 @@
 /**************************************************************************************************************************************************************
 
 Parallel PADDS (Pareto Archived Dynamically Dimensioned Search). This is the parallel version of the PADDS multi-objective algorithm, and shares the PADDS
-archive, selection metric and hypervolume functions.
+archive, selection metric, hypervolume and warm start checkpoint functions.
 
 The pre-refactor implementation was asynchronous: each worker was sent a new candidate as soon as it returned a result. The Algorithm base class solves
 sets of alternatives using a blocking batch call, so this version is synchronous. Candidates are generated in batches (one per available worker) from the
@@ -13,6 +13,9 @@ was generated from.
 // Include the class header
 #include "ParaPADDS.h"
 
+// Include C++ classes
+#include <algorithm>                                                    // std::max and std::min
+
 /**************************************************************************************************************************************************************
 CTOR
 
@@ -22,6 +25,7 @@ BeginParaPADDSAlg, BeginParaPADDS, BeginPADDSAlg, BeginPADDS.
 ParaPADDS::ParaPADDS() : PADDS(false) {
 
     m_SetupName = "ParaPADDS";
+    m_CheckpointName = "ParaPadds";
     m_AlgorithmName = "ParaPADDS - Parallel Pareto Archived Dynamically Dimensioned Search";
 
     ReadConfiguration(std::vector<std::string>{ "BeginParallelPADDSAlg", "BeginParallelPADDS", "BeginParaPADDSAlg", "BeginParaPADDS",
@@ -31,102 +35,84 @@ ParaPADDS::ParaPADDS() : PADDS(false) {
 /**************************************************************************************************************************************************************
 Optimize()
 
-Search for the Pareto front using parallel PADDS.
+Search for the Pareto front using parallel PADDS. The search, and its checkpoints, are managed by PADDS::Optimize(), which calls the functions below to create
+the candidates.
 **************************************************************************************************************************************************************/
 void ParaPADDS::Optimize(void) {
 
     // Number of candidates solved together: one per secondary worker, plus one if solving on the primary
     int numberOfMpiProcesses;
     MPI_Comm_size(MPI_COMM_WORLD, &numberOfMpiProcesses);
-    m_BatchSize = (numberOfMpiProcesses - 1) + (m_bSolveOnPrimary ? 1 : 0);
-    if (m_BatchSize < 1) m_BatchSize = 1;
+    m_BatchSize = std::max(1, (numberOfMpiProcesses - 1) + (m_bSolveOnPrimary ? 1 : 0));
 
-    // Validate the setup, configure the workers and write the setup
-    BeginAnalysis();
-
-    // Number of initial solutions: at least one per worker, limited to the budget
-    int its = (int)(0.005 * m_maxiter);
-    if (its < m_BatchSize) its = m_BatchSize;
-    its = std::min(its, m_maxiter);
-
-    // Create the random initial solutions, solve them together, then add them to the archive in order
-    std::vector<std::vector<double>> samples;
-    for (int i = 0; i < its; i++) {
-        samples.push_back(RandomSolution());
-    }
-    std::vector<std::vector<double>> objectives = Evaluate(samples);
-
-    for (size_t i = 0; i < samples.size(); i++) {
-        m_CurIter++;
-        if (UpdateArchive(samples[i], objectives[i]) == ARCHIVE_NON_DOM) {
-            WriteArchiveRecord(m_CurIter, (double)(m_maxiter - m_CurIter));
-        }
-    }
-
-    // Number of evaluations remaining for the DDS search
-    int iLeft = m_maxiter - its;
-
-    // Calculating selection metric Z
-    Calc_Z();
-
-    // Main loop
-    FILE* pPnFile = fopen("OstPADDSPn.txt", "w");
-    fprintf(pPnFile, "EVAL  Pn\n");
-    fclose(pPnFile);
-
-    int eval = 0;
-    while (eval < iLeft) {
-        if (IsQuit() == true) { break; }
-
-        // DDS perturbation probability, based on the number of search evaluations completed. Every decision variable is perturbed for the first evaluations
-        // (up to twice the batch size).
-        double Pn;
-        if (eval <= 2 * m_BatchSize) {
-            Pn = 1.00;
-        }
-        else if (iLeft - 2 * m_BatchSize > 1) {
-            Pn = 1.0 - log((double)(eval - 2 * m_BatchSize)) / log((double)(iLeft - 2 * m_BatchSize));
-        }
-        else {
-            Pn = 0.00;
-        }
-
-        // Generate a batch of candidates from the current archive
-        int batchSize = std::min(m_BatchSize, iLeft - eval);
-        std::vector<Solution> parents, candidates;
-        std::vector<std::vector<double>> batch;
-
-        pPnFile = fopen("OstPADDSPn.txt", "a");
-        for (int k = 0; k < batchSize; k++) {
-            Solution sbest = SelectParent();
-            Solution stest = PerturbSolution(sbest, Pn);
-
-            parents.push_back(sbest);
-            candidates.push_back(stest);
-            batch.push_back(stest.X);
-
-            fprintf(pPnFile, "%04d  %E\n", eval + k + 1, Pn);
-        }
-        fclose(pPnFile);
-
-        // Solve the batch, then add the candidates to the archive in the order they were generated
-        objectives = Evaluate(batch);
-        for (int k = 0; k < batchSize; k++) {
-            candidates[k].F = objectives[k];
-            ProcessCandidate(candidates[k], parents[k]);
-        }
-
-        eval += batchSize;
-    }
-
-    // Terminate the secondary workers and let them clean up.
-    TerminateWorkers();
-
-    // Write algorithm metrics and the objectives of the non-dominated solutions
-    WriteEndingMetrics();
+    // Search for the Pareto front, then write the objectives of the non-dominated solutions
+    PADDS::Optimize();
     WriteFrontObjectives();
 
 } /* end Optimize() */
+
+/**************************************************************************************************************************************************************
+CreateInitialCandidates()
+
+Creates the random initial solutions: at least one per worker, limited to the budget.
+**************************************************************************************************************************************************************/
+std::vector<PADDS::Candidate> ParaPADDS::CreateInitialCandidates(void) {
+
+    // Number of initial solutions
+    int its = std::max(m_BatchSize, static_cast<int>(0.005 * m_maxiter));
+    its = std::min(its, m_maxiter);
+
+    // Create the solutions in order. They have no parent solution.
+    std::vector<Candidate> candidates;
+    for (int i = 0; i < its; i++) {
+        candidates.push_back(Candidate{ RandomSolution(), {} });
+    }
+    return candidates;
+}
+
+/**************************************************************************************************************************************************************
+GenerateCandidates()
+
+Generates a batch of candidates by perturbing solutions from the current non-dominated archive. The batch has one candidate per worker, limited to the budget.
+**************************************************************************************************************************************************************/
+std::vector<PADDS::Candidate> ParaPADDS::GenerateCandidates(void) {
+
+    // Position within the DDS search, which begins after the initial solutions
+    const int eval = m_CurIter - m_InitialEvaluations;                  // Number of search evaluations completed
+    const int iLeft = m_maxiter - m_InitialEvaluations;                 // Number of search evaluations in the budget
+    const int numberOfFullPerturbations = 2 * m_BatchSize;              // Evaluations that perturb every decision variable
+
+    // DDS perturbation probability. Every decision variable is perturbed for the first evaluations, then the probability decreases as the budget is used.
+    double Pn = 0.00;
+    if (eval <= numberOfFullPerturbations) {
+        Pn = 1.00;
+    }
+    else if (iLeft - numberOfFullPerturbations > 1) {
+        Pn = 1.0 - log((double)(eval - numberOfFullPerturbations)) / log((double)(iLeft - numberOfFullPerturbations));
+    }
+
+    // Generate the batch from the current archive
+    const int batchSize = std::min(m_BatchSize, iLeft - eval);
+    std::vector<Candidate> candidates;
+    for (int k = 0; k < batchSize; k++) {
+        // Perturb the selected solution. Its objectives are kept, to compare with those of the candidate.
+        Solution sbest = SelectParent();
+        const Solution stest = PerturbSolution(sbest, Pn);
+        candidates.push_back(Candidate{ stest.X, sbest.F });
+
+        // Record the probability
+        WritePerturbationProbability(eval + k + 1, Pn);
+    }
+    return candidates;
+}
+
+/**************************************************************************************************************************************************************
+RecordFinalArchive()
+
+Does nothing. Parallel PADDS only records the archive when a new non-dominated solution is found, so the last record already holds the final archive.
+**************************************************************************************************************************************************************/
+void ParaPADDS::RecordFinalArchive(void) {
+}
 
 /**************************************************************************************************************************************************************
 WriteFrontObjectives()

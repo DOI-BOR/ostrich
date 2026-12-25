@@ -141,7 +141,7 @@ public:
     // Warm start
     //
     // The previous solves come from the OstModel files of the previous run (see ReadWorkerFiles()). They are indexed [worker][solve][value], and each solve
-    // holds the solve number, the objective and then the parameter values.
+    // holds the solve number, the objective (or objectives, see SetMultiObjective()) and then the parameter values.
     //=========================================================================================================================================================
     std::vector<int> RestorePreviousSolves();                                                                 // Restores the solve counts and cache from the OstModel files of a previous run
     void FindPreviousBest(const std::vector<std::vector<std::vector<double>>>& previousSolves);               // Sets the best objective and alternative from the previous solves
@@ -209,18 +209,15 @@ private:
     //=========================================================================================================================================================
     // Cache of solved alternatives
     //
-    // Entry i of m_CacheMembers was solved with the objective m_CacheObjectives[i] (single objective) or m_CacheMultiObjectives[i] (several objectives).
+    // Entry i of m_CacheMembers was solved with the objectives m_CacheObjectives[i], which holds m_NumObjectives values (one for a single objective solve).
     //=========================================================================================================================================================
     bool m_bCaching = false;                                                        // Check the cache before solving an alternative
     int m_NumCacheHits = 0;                                                         // Number of alternatives found in the cache
     std::vector<std::vector<double>> m_CacheMembers;                                // Alternatives that have been solved
-    std::vector<double> m_CacheObjectives;                                          // Objective of each cache member (single objective)
-    std::vector<std::vector<double>> m_CacheMultiObjectives;                        // Objectives of each cache member (several objectives)
+    std::vector<std::vector<double>> m_CacheObjectives;                             // Objectives of each cache member
 
     std::optional<std::size_t> FindInCache(const std::vector<double>& alternative); // Position of an alternative in the cache, if present
-    void CacheSingleObjectiveResult(const std::vector<double>& alternative, double objective); // Adds a single objective result to the cache
-    void StoreMultiObjectiveResult(const std::vector<std::vector<double>>& parameters, std::vector<std::vector<double>>& objectives,
-                                   int alternativeIndex, std::vector<double> result); // Stores a multi-objective result and adds it to the cache
+    void AddToCache(const std::vector<double>& alternative, const std::vector<double>& objectives); // Adds a solved alternative, if caching is enabled
 
     //=========================================================================================================================================================
     // Worker configuration (sent once, by ConfigureWorkers())

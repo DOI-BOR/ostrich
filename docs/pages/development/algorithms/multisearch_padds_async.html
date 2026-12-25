@@ -117,7 +117,7 @@
 										<p align="left">Initial Publication:</p>
 										<time class="time" datetime="2015-11-01">April 11, 2021</time>
 										<p align="left">Modified:</p>
-										<time class="time" datetime="2026-11-08">November 8, 2026</time>
+										<time class="time" datetime="2026-12-25">December 25, 2026</time>
 									</div>
 								</header>
 								<p align="justify">
@@ -201,10 +201,48 @@ EndParallelPADDSAlg
 									and to OstNonDomSolutions0.txt. The perturbation probability of each search evaluation is written to OstPADDSPn.txt, and the objectives of the
 									final non-dominated solutions are written to c_results.txt. The final non-dominated and dominated solutions and the algorithm metrics are written at
 									the end of the analysis.</li>
-									<li><b>Warm start:</b> The WarmStart option is not available for parallel PADDS. A warning is logged and a new analysis is performed.</li>
+									<li><b>Warm start:</b> Set OstrichWarmStart to yes to resume an interrupted or finished analysis (see <a href="#warmstart">Warm Start</a>).</li>
 									<li><b>Not yet supported:</b> The PreserveBestModel option is not available for multi-objective algorithms. A warning is logged and the option
 									is disabled.</li>
 								</ul>
+								<h1 id="warmstart">Warm Start</h1>
+								<p align="justify">
+									The ParaPADDS algorithm supports checkpoint warm start. How to resume an analysis, and the behavior shared by every algorithm with checkpoint
+									warm start, are described in <a href="../solution/warm_start.html">Warm Start</a>. This section describes what is specific to the ParaPADDS algorithm.
+								</p>
+								<p align="justify">
+									The whole search is a single step. It is checkpointed to one file, OstParaPaddsSearch_0.txt, which grows as the analysis progresses.
+									The sections of the file are:
+								</p>
+								<ul align="justify">
+									<li><b>Pending:</b> written when the search starts, and again each time it is resumed. Holds the settings, the parameters and bounds, the objectives, and
+									the non-dominated and dominated solutions so far.</li>
+									<li><b>Candidates:</b> written before each batch of candidates is solved. Holds the parameters of each candidate and the objectives of the solution it was generated from.</li>
+									<li><b>Results:</b> written once the candidates have been solved and recorded. Holds their objectives.</li>
+									<li><b>Evaluated and Complete:</b> written when the search ends. Holds the final non-dominated solutions.</li>
+								</ul>
+								<p align="justify">
+									OSTRICH reads the file from the top and rebuilds the archives as they were when the search stopped. Candidates without results are solved first, and at
+									most this one set of model runs is repeated. A finished analysis makes no new model runs unless it is extended. An analysis that was stopped early using
+									the OstQuit.txt file can also be resumed.
+								</p>
+								<p align="justify">
+									Changes to the input file are reconciled as follows:
+								</p>
+								<ul align="justify">
+									<li><b>MaxIterations:</b> Raising the value extends the search, including one that had finished. The perturbation probability is recalculated for the new budget, so the search widens again.</li>
+									<li><b>PerturbationValue, SelectionMetric:</b> The new values are used for new candidates.</li>
+									<li><b>Number of processors:</b> The interrupted candidates are finished as they were. Later batches use the new number of processors.</li>
+									<li><b>Parameter bounds:</b> Interrupted candidates are moved inside the new bounds. Archived solutions outside them are removed. The non-dominated
+									solutions that were removed are moved inside the bounds and solved again, in place of any interrupted candidates. These solves count towards
+									MaxIterations and are limited to the remaining budget, except that one is always solved if the archive would otherwise be empty.</li>
+									<li><b>Observation groups:</b> The analysis stops with an error if the names or the order of the groups changed, because each group is an objective.</li>
+								</ul>
+								<p align="justify">
+									The random number sequence is not continued from the interrupted analysis, so a resumed analysis is not identical to an uninterrupted one. OstPADDSPn.txt is continued, and c_results.txt is
+									written again at the end.
+								</p>
+
 							</article>
 
 					</div>
