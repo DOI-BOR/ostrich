@@ -117,7 +117,7 @@
 										<p align="left">Initial Publication:</p>
 										<time class="time" datetime="2015-11-01">April 11, 2021</time>
 										<p align="left">Modified:</p>
-										<time class="time" datetime="2026-10-28">October 28, 2026</time>
+										<time class="time" datetime="2026-12-25">December 25, 2026</time>
 									</div>
 								</header>
 								p align="justify">
@@ -208,9 +208,39 @@ EndGridAlg
 								<ul align="justify">
 									<li><b>Output:</b> The objective function of every grid point is recorded in the OstModelN.txt file of the processor that evaluated it. A separate
 									OstGrid file is no longer written.</li>
-									<li><b>Warm start:</b> WarmStart is not yet supported for the grid algorithm. If WarmStart is set to yes, the analysis will stop with an error.</li>
+									<li><b>Warm start:</b> Set OstrichWarmStart to yes to resume an interrupted or finished analysis (see <a href="#warmstart">Warm Start</a>).</li>
 									<li><b>Unrecognized entries:</b> Any line within the BeginGridAlg/EndGridAlg group other than Dimensions or EvalsPerIter is reported as an error in
 									the OstErrors file and otherwise ignored.</li>
+								</ul>
+
+								<h1 id="warmstart">Warm Start</h1>
+								<p align="justify">
+									The grid algorithm supports checkpoint warm start. How to resume an analysis, and the behavior shared by every algorithm with checkpoint warm start, are
+									described in <a href="../solution/warm_start.html">Warm Start</a>. This section describes what is specific to the grid algorithm.
+								</p>
+								<p align="justify">
+									The whole grid is a single step. It is checkpointed to one file, OstGridSearch_0.txt, which grows as the analysis progresses. The sections of the file are:
+								</p>
+								<ul align="justify">
+									<li><b>Pending:</b> written when the search starts, and again each time it is resumed. Holds the settings, the parameters and bounds, and the progress so
+									far.</li>
+									<li><b>Results:</b> written once an iteration has been solved and recorded. Holds the number of finished iterations and grid points, and the best
+									solution.</li>
+									<li><b>Evaluated and Complete:</b> written when every grid point has been solved.</li>
+								</ul>
+								<p align="justify">
+									Grid points are always solved in the same order, so the search continues from the first point after the last finished iteration, and gives the same results
+									as an analysis that was not interrupted. The model runs of an interrupted iteration are repeated, so a smaller EvalsPerIter loses less work. If caching is
+									enabled, points of the interrupted iteration are reused when their values in the OstModelN.txt files, which are rounded, match the grid exactly.
+								</p>
+								<p align="justify">
+									Changes to the input file are reconciled as follows:
+								</p>
+								<ul align="justify">
+									<li><b>EvalsPerIter:</b> The remaining grid points are solved with the new value. The default value depends on the number of processors, so it also
+									changes if the analysis is resumed with a different number.</li>
+									<li><b>Dimensions and parameter bounds:</b> These define a different grid, so every point of the new grid is solved, starting from the first. The best
+									solution so far is kept if it is inside the new bounds, even if it is not a point of the new grid. Iterations are numbered on from the previous grid.</li>
 								</ul>
 							</article>
 
