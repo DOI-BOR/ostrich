@@ -117,7 +117,7 @@
 										<p align="left">Initial Publication:</p>
 										<time class="time" datetime="2015-11-01">April 11, 2021</time>
 										<p align="left">Modified:</p>
-										<time class="time" datetime="2026-11-08">November 8, 2026</time>
+										<time class="time" datetime="2026-12-25">December 25, 2026</time>
 									</div>
 								</header>
 								<p align="justify">
@@ -156,7 +156,38 @@ EndBEERS
 									<li>The first sample is selected randomly within the parameter bounds; the initial parameter values are not used.</li>
 									<li>Integer parameters are rounded before evaluation, and the rounded values are used in the archive.</li>
 									<li>The archive of every evaluated sample is written to OstArchive.txt, including the final sample.</li>
-									<li>Warm start (WarmStart) and the extraction of initial parameter values from model output ("extract") are not available. If requested, a warning is logged and a new analysis with a random first sample is performed.</li>
+									<li>The extraction of initial parameter values from model output ("extract") is not available. If requested, a warning is logged and a random first sample is used.</li>
+									<li><b>Warm start:</b> Set OstrichWarmStart to yes to resume an interrupted or finished analysis (see <a href="#warmstart">Warm Start</a>).</li>
+								</ul>
+
+								<h1 id="warmstart">Warm Start</h1>
+								<p align="justify">
+									The BEERS algorithm supports checkpoint warm start. How to resume an analysis, and the behavior shared by every algorithm with checkpoint warm start, are
+									described in <a href="../solution/warm_start.html">Warm Start</a>. This section describes what is specific to the BEERS algorithm.
+								</p>
+								<p align="justify">
+									The whole search is a single step. It is checkpointed to one file, OstBeersSearch_0.txt, which grows as the analysis progresses. The sections of the file are:
+								</p>
+								<ul align="justify">
+									<li><b>Pending:</b> written when the search starts, and again each time it is resumed. Holds the settings, the parameters and the bounds.</li>
+									<li><b>Sample:</b> written before a sample is solved. Holds the sample and the number of random numbers used so far.</li>
+									<li><b>Results:</b> written once the sample has been solved and recorded. Holds its objective.</li>
+									<li><b>Evaluated and Complete:</b> written when the search ends.</li>
+								</ul>
+								<p align="justify">
+									OSTRICH reads every sample from the file and builds the archive again. A sample without a result is solved first, so at most one model evaluation is repeated.
+									The random number sequence is continued from where it stopped. If RandomSeed is set and the input file is unchanged, a resumed analysis gives the same results
+									as one that was not interrupted.
+								</p>
+								<p align="justify">
+									Changes to the input file are reconciled as follows:
+								</p>
+								<ul align="justify">
+									<li><b>NumSamples:</b> Raising the value extends the search, including one that had finished. The samples that were already solved are included in the total. The
+									balance between exploration and exploitation depends on the fraction of NumSamples that has been evaluated, so an extended search explores more again at first.</li>
+									<li><b>Parameter bounds:</b> Solved samples outside the new bounds are left out of the archive and cannot be the best solution, but still count towards
+									NumSamples. If no solved sample is inside the new bounds, at least one more sample is evaluated. An interrupted sample outside the new bounds is replaced with
+									a new one.</li>
 								</ul>
 							</article>
 
