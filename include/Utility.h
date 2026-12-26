@@ -28,6 +28,8 @@ Random numbers, seeds and timing
 inline constexpr int MY_RAND_MAX = 0x7FFFFFFF;
 
 unsigned int MyRand(void);                  // Return a random integer in the range [0, MY_RAND_MAX]
+long long GetRandomNumberCount(void);       // Number of random numbers returned by MyRand() so far
+void RestoreRandomNumbers(unsigned int seed, long long count); // Continue a random number sequence after 'count' numbers
 void MyRandCleanup(void);                   // Release any pre-generated random numbers read from OstRandomNumbers.txt
 double MyGaussRand(double m, double s);     // Return a normally distributed random number with mean m and standard deviation s
 double UniformRandom(void);                 // Return a uniformly distributed random number in [0, 1]
