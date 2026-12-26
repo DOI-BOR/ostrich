@@ -117,7 +117,7 @@
 									<p align="left">Initial Publication:</p>
 									<time class="time" datetime="2015-11-01">April 11, 2021</time>
 									<p align="left">Modified:</p>
-									<time class="time" datetime="2026-11-01">November 1, 2026</time>
+									<time class="time" datetime="2026-12-25">December 25, 2026</time>
 								</div>
 							</header>
 							<p align="justify">
@@ -173,8 +173,40 @@ EndBisectionAlg
 							<li><b>Output:</b> The OSTRICH run record reports the best solution found after each outer iteration. Because later outer iterations start from random
 							parameter sets, the reported solution is always the best one found so far rather than the starting point of the current outer iteration. The objective
 							function of every evaluation is recorded in the OstModel<i>N</i>.txt file of the processor that evaluated it.</li>
-							<li><b>Warm start:</b> WarmStart is not yet supported for the bisection algorithm. If WarmStart is set to yes, the analysis will stop with an error.</li>
+							<li><b>Warm start:</b> Set OstrichWarmStart to yes to resume an interrupted or finished analysis (see <a href="#warmstart">Warm Start</a>).</li>
 							<li><b>Least-squares calibration:</b> The bisection algorithm currently runs in optimization mode only.</li>
+						</ul>
+
+						<h1 id="warmstart">Warm Start</h1>
+						<p align="justify">
+							The bisection algorithm supports checkpoint warm start. How to resume an analysis, and the behavior shared by every algorithm with checkpoint warm start,
+							are described in <a href="../solution/warm_start.html">Warm Start</a>. This section describes what is specific to the bisection algorithm.
+						</p>
+						<p align="justify">
+							The analysis is checkpointed every outer iteration to OstBisIteration_&lt;i&gt;.txt, where &lt;i&gt; is the iteration number. Iteration zero solves the
+							initial parameter values. The sections of the file are:
+						</p>
+						<ul align="justify">
+							<li><b>Pending:</b> written when the iteration starts. Holds the settings, the parameters and bounds, the best solution, and the parameter values the
+							iteration starts from.</li>
+							<li><b>Results:</b> appended each time a set of points has been solved. Holds the points and their objectives.</li>
+							<li><b>Evaluated:</b> appended once the iteration has been recorded. Holds the best solution for the next iteration.</li>
+							<li><b>Complete:</b> appended to the file of the last iteration when the analysis ends.</li>
+						</ul>
+						<p align="justify">
+							An interrupted iteration continues from the first set of points that was not solved, so at most five model runs are repeated. The random number sequence is
+							continued from where it stopped, so if RandomSeed is set and the input file is unchanged, a resumed analysis gives the same results as one that was not
+							interrupted. With caching enabled, reused objectives are rounded as in the OstModel<i>N</i>.txt files, which can cause small differences.
+						</p>
+						<p align="justify">
+							Changes to the input file are reconciled as follows:
+						</p>
+						<ul align="justify">
+							<li><b>MaxOuterIterations:</b> Raising the value extends the analysis, including one that had finished. An interrupted iteration is always completed.</li>
+							<li><b>MaxInnerIterations:</b> The new value is used from the next outer iteration. An interrupted iteration is completed with the previous value.</li>
+							<li><b>Parameter bounds:</b> An interrupted iteration is started again, because its points were placed using the previous bounds. The best point it had found
+							is kept. If the best solution is outside the new bounds, it is moved inside and solved again at the start of the next iteration. If no iterations are left,
+							one more is added that only solves this point.</li>
 						</ul>
 						
 						<h1>References</h1>
