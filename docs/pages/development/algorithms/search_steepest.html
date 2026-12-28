@@ -117,7 +117,7 @@
 										<p align="left">Initial Publication:</p>
 										<time class="time" datetime="2015-11-01">April 11, 2021</time>
 										<p align="left">Modified:</p>
-										<time class="time" datetime="2026-11-01">November 1, 2026</time>
+										<time class="time" datetime="2026-12-25">December 25, 2026</time>
 									</div>
 								</header>
 								<p align="justify">
@@ -178,11 +178,46 @@ EndSteepDescAlg
 							parameter sets are taken from the cache instead of being solved again.</li>
 							<li><b>Parameter bounds:</b> If a candidate step would take a parameter outside its bounds, the parameter is instead placed halfway between its current
 							value and the violated bound. The number of upper and lower bound violations is reported in the algorithm metrics at the end of the run.</li>
-							<li><b>Warm start:</b> WarmStart is not yet supported for the Steepest-Descent algorithm. If WarmStart is set to yes, the analysis will stop with an error.</li>
+							<li><b>Warm start:</b> Set OstrichWarmStart to yes to resume an interrupted or finished analysis (see <a href="#warmstart">Warm Start</a>).</li>
 							<li><b>Least-squares calibration:</b> The Steepest-Descent algorithm currently runs in optimization mode only. Regression statistics are not computed
 							when the WSSE objective function is used.</li>
 							<li><b>Unrecognized entries:</b> Any line within the BeginSteepDescAlg/EndSteepDescAlg group other than ConvergenceVal, MaxIterations, or NumSearchPoints
 							is reported as an error in the OstErrors file and otherwise ignored.</li>
+						</ul>
+
+						<h1 id="warmstart">Warm Start</h1>
+						<p align="justify">
+							The Steepest-Descent algorithm supports checkpoint warm start. How to resume an analysis, and the behavior shared by every algorithm with checkpoint
+							warm start, are described in <a href="../solution/warm_start.html">Warm Start</a>. This section describes what is specific to the Steepest-Descent algorithm.
+						</p>
+						<p align="justify">
+							The analysis is checkpointed every iteration to OstSteepIteration_&lt;i&gt;.txt, where &lt;i&gt; is the iteration number. Iteration zero solves the
+							initial parameter values. The sections of the file are:
+						</p>
+						<ul align="justify">
+							<li><b>Pending:</b> written when the iteration starts. Holds the settings, the parameters and bounds, the best solution and step size carried into the
+							iteration, and the parameter sets used to estimate the gradient.</li>
+							<li><b>Jacobian:</b> appended once the gradient is calculated. Holds the gradient as a <a href="search_gml.html#jacobian">Jacobian record</a>.</li>
+							<li><b>LineSearch:</b> appended after each round of the line search. Holds the step sizes tried and their objectives.</li>
+							<li><b>Evaluated:</b> appended once the iteration has been recorded. Holds the new best solution and the step size for the next iteration.</li>
+							<li><b>Complete:</b> appended to the file of the last iteration when the analysis ends.</li>
+						</ul>
+						<p align="justify">
+							The analysis resumes after the last complete section of the most recent file, so at most one batch of model runs (the gradient samples or one round of
+							the line search) is repeated. The algorithm has no random elements, so an analysis resumed with the same settings and number of processors gives the same
+							results as one that was not interrupted. If caching is enabled, results reused from the OstModel files carry the precision of those files, so the last
+							digits may differ.
+						</p>
+						<p align="justify">
+							Changes to the input file are reconciled as follows:
+						</p>
+						<ul align="justify">
+							<li><b>MaxIterations and ConvergenceVal:</b> The new values are used. Raising MaxIterations or lowering ConvergenceVal can continue an analysis that had
+							finished.</li>
+							<li><b>NumSearchPoints or number of processors:</b> The new number of step sizes is used. If an interrupted line search used different step sizes, it is
+							started again.</li>
+							<li><b>Parameter bounds:</b> An interrupted iteration is started again. An analysis that had converged continues, up to MaxIterations, because convergence
+							was judged with the old bounds. If the best solution is outside the new bounds, it is moved inside them and solved again, even if no iterations are left.</li>
 						</ul>
 
 						<h1>References</h1>
