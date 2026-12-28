@@ -117,7 +117,7 @@
 										<p align="left">Initial Publication:</p>
 										<time class="time" datetime="2015-11-01">April 11, 2021</time>
 										<p align="left">Modified:</p>
-										<time class="time" datetime="2026-11-08">November 8, 2026</time>
+										<time class="time" datetime="2026-12-25">December 25, 2026</time>
 									</div>
 								</header>
 								<p align="justify">
@@ -176,7 +176,42 @@ EndGLUE
 						<li><b>Output:</b> The run record in OstOutput0.txt lists the best solution and the number of behavioral solutions found after each iteration.
 						The optimal parameter set, the algorithm metrics and the retained samples (best first) are written at the end of the analysis. The objective
 						function of every model evaluation is recorded in the OstModelN.txt file of the processor that evaluated it.</li>
-						<li><b>Warm start:</b> The WarmStart option is not available for GLUE. A warning is logged and a new analysis is performed.</li>
+						<li><b>Warm start:</b> Set OstrichWarmStart to yes to resume an interrupted or finished analysis (see <a href="#warmstart">Warm Start</a>).</li>
+					</ul>
+
+					<h1 id="warmstart">Warm Start</h1>
+					<p align="justify">
+						The GLUE algorithm supports checkpoint warm start. How to resume an analysis, and the behavior shared by every algorithm with checkpoint warm start, are
+						described in <a href="../solution/warm_start.html">Warm Start</a>. This section describes what is specific to the GLUE algorithm.
+					</p>
+					<p align="justify">
+						The whole search is a single step. It is checkpointed to one file, OstGlueSearch_0.txt, which grows as the analysis progresses. The sections of the file
+						are:
+					</p>
+					<ul align="justify">
+						<li><b>Pending:</b> written when the search starts, and again each time it is resumed. Holds the settings, the parameters and the bounds.</li>
+						<li><b>Samples:</b> written before the samples of an iteration are solved.</li>
+						<li><b>Results:</b> written once the iteration has been solved and recorded. Holds the objective of each sample.</li>
+						<li><b>Evaluated and Complete:</b> written when the search ends.</li>
+					</ul>
+					<p align="justify">
+						OSTRICH reads every sample from the file and selects the retained samples again. Samples without results are solved first, and at most this one iteration
+						is repeated. The random number sequence is continued from where it stopped, so samples are not drawn twice. If RandomSeed is set and the input file is
+						unchanged, a resumed analysis gives the same results as one that was not interrupted. With caching enabled, reused
+						objectives are rounded as in the OstModelN.txt files, so samples that are equally good may be listed in a different order.
+					</p>
+					<p align="justify">
+						Changes to the input file are reconciled as follows:
+					</p>
+					<ul align="justify">
+						<li><b>MaxSamples:</b> Raising the value extends the search, including one that had finished. The samples that were already solved are included in the
+						total.</li>
+						<li><b>NumBehavioral and Threshold:</b> The retained samples are selected again from every solved sample using the new values. The search continues if more
+						behavioral samples are needed and MaxSamples has not been reached.</li>
+						<li><b>SamplesPerIter:</b> The new value is used once an interrupted iteration is finished.</li>
+						<li><b>Parameter bounds:</b> Solved samples outside the new bounds are not retained, but still count towards MaxSamples. If any interrupted sample is
+						outside them, the iteration is started again with new samples. After bounds are widened, the area inside the old bounds holds more samples than the area
+						that was added, so the samples are no longer uniform. Start a new analysis if this matters.</li>
 					</ul>
 					
 					<h1>References</h1>
