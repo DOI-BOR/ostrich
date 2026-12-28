@@ -117,7 +117,7 @@
 									<p align="left">Initial Publication:</p>
 									<time class="time" datetime="2015-11-01">April 11, 2021</time>
 									<p align="left">Modified:</p>
-									<time class="time" datetime="2026-11-02">November 2, 2026</time>
+									<time class="time" datetime="2026-12-25">December 25, 2026</time>
 								</div>
 							</header>
 							<p align="justify">
@@ -206,8 +206,47 @@ EndSCEUA
 							<li><b>Unrecognized entries:</b> Any line within the BeginSCEUA/EndSCEUA group other than the variables listed above is reported as an error in the
 							OstErrors file and otherwise ignored.</li>
 							<li><b>Telescoping bounds:</b> The TelescopingStrategy setting is not yet supported in the development version and is not applied by the SCE algorithm.</li>
-							<li><b>Warm start:</b> WarmStart is not yet supported for the SCE algorithm. If WarmStart is set to yes, the analysis will stop with an error.</li>
+							<li><b>Warm start:</b> Set OstrichWarmStart to yes to resume an interrupted or finished analysis (see <a href="#warmstart">Warm Start</a>).</li>
 							<li><b>Least-squares calibration:</b> The SCE algorithm currently runs in optimization mode only.</li>
+						</ul>
+
+						<h1 id="warmstart">Warm Start</h1>
+						<p align="justify">
+							The SCE algorithm supports checkpoint warm start. How to resume an analysis, and the behavior shared by every algorithm with checkpoint warm start,
+							are described in <a href="../solution/warm_start.html">Warm Start</a>. This section describes what is specific to the SCE algorithm.
+						</p>
+						<p align="justify">
+							The analysis is checkpointed every shuffling loop to OstSceLoop_&lt;n&gt;.txt, where &lt;n&gt; is the loop number. Loop zero solves the initial point and
+							the initial population. The sections of the file are:
+						</p>
+						<ul align="justify">
+							<li><b>Pending:</b> written when the loop starts. Holds the settings, the parameters and bounds, the random number seed, and the state of the search: the
+							population, the best solution, the best objective of recent loops, and the number of trials and random numbers used.</li>
+							<li><b>Results:</b> appended after each model evaluation of an evolution step, or once a whole population has been solved. Holds the points and their
+							objectives.</li>
+							<li><b>Evaluated:</b> appended once the loop has been finished and recorded. Holds the state for the next loop. If the population converged and is
+							generated again, the results and state of the new population are appended to the same file.</li>
+							<li><b>Complete:</b> appended to the file of the last loop when the analysis ends.</li>
+						</ul>
+						<p align="justify">
+							An interrupted loop is continued from its last results, so at most one evolution step evaluation, or the population being generated, is solved again. The
+							random number sequence is continued from where it stopped, even if RandomSeed is not set, so if the input file is unchanged the remaining loops are the same
+							as if the analysis had not been interrupted. The sce.out file is also continued. With caching enabled, a point that was solved before the interruption is
+							only recognized if it is stored exactly in the OstModelN.txt files, which can cause small differences. If the analysis is moved to a computer with a
+							different random number generator, the results that cannot be reused are reported and the loop continues with new points.
+						</p>
+						<p align="justify">
+							Changes to the input file are reconciled as follows:
+						</p>
+						<ul align="justify">
+							<li><b>Budget, LoopStagnationCriteria, PctChangeCriteria, PopConvCriteria and MinNumOfComplexes:</b> The new values are used immediately. An analysis that had
+							finished continues if the new values allow it, for example if the Budget is raised.</li>
+							<li><b>NumComplexes and NumPointsPerComplex:</b> A larger population is filled with new random points, and a smaller population keeps the best
+							points. An interrupted loop is finished with the previous values first.</li>
+							<li><b>NumPointsPerSubComplex, NumEvolutionSteps and RandomSeed:</b> The new values are used once an interrupted loop is finished.</li>
+							<li><b>UseInitialPoint and initial parameter values:</b> These are only used by loop zero, so changes have no effect.</li>
+							<li><b>Parameter bounds:</b> Points of the population that are outside the new bounds are moved inside and solved again, as is the best solution. These
+							solves count against the Budget. An interrupted loop is started again.</li>
 						</ul>
 
 						<h1>References</h1>

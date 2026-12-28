@@ -67,6 +67,7 @@ bool gSeedInitialized = false;            // true once the seed has been read or
 unsigned int gRandomSeed = 258;           // default seed if none is configured
 unsigned int gRandomIndex = 0;            // position in the pre-generated random list
 std::vector<unsigned int> gRandomNumbers; // optional pre-generated random numbers
+long long gRandomCount = 0;               // random numbers returned by MyRand()
 
 /* -----------------
 Whether or not a multi-objective algorithm has been selected.
@@ -2057,6 +2058,9 @@ unsigned int MyRand(void) {
    static bool fileChecked = false; // has OstRandomNumbers.txt been looked for?
    static bool useFile = false;     // are pre-generated numbers being used?
 
+   // Count the numbers, so that the sequence can be continued by a warm start
+   gRandomCount++;
+
    // On the first call, set the random seed
    if (!seedSet) {
       seedSet = true;
@@ -2118,6 +2122,39 @@ unsigned int MyRand(void) {
    const unsigned int t4 = (static_cast<unsigned int>(std::rand()) & 0x000000FF);
    return (t1 | t2 | t3 | t4);
 } /* end MyRand() */
+
+/******************************************************************************
+GetRandomNumberCount()
+
+Returns the number of random numbers returned by MyRand() so far. With the seed,
+this gives the position in the random number sequence.
+******************************************************************************/
+long long GetRandomNumberCount(void) {
+   return gRandomCount;
+} /* end GetRandomNumberCount() */
+
+/******************************************************************************
+RestoreRandomNumbers()
+
+Starts the random number sequence from a seed and skips the numbers that were
+already used, so that a warm start continues the sequence of a previous run.
+******************************************************************************/
+void RestoreRandomNumbers(unsigned int seed, long long count) {
+   // The first call to MyRand() applies the default seed, so make it before the seed is replaced
+   MyRand();
+
+   // Start the sequence again from the requested seed, which is now the seed in use
+   gRandomSeed = seed;
+   gSeedInitialized = true;
+   std::srand(seed);
+   gRandomIndex = seed;
+   gRandomCount = 0;
+
+   // Skip the numbers that were already used
+   while (gRandomCount < count) {
+      MyRand();
+   }
+} /* end RestoreRandomNumbers() */
 
 /******************************************************************************
 MyRandCleanup()
