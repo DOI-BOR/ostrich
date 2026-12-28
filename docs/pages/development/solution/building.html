@@ -116,29 +116,29 @@
 							<p align="left">Initial Publication:</p>
 							<time class="time" datetime="2015-11-01">April 11, 2021</time>
 							<p align="left">Modified:</p>
-							<time class="time" datetime="2015-11-01">April 11, 2021</time>
+							<time class="time" datetime="2026-12-25">December 25, 2026</time>
 						</div>
 					</header>
 					<h1>Contents</h1>
 					<table class="layouttable">
 						<tr>
-							<th><a href="#sec_linux"><p class="tocheading">1 Building on Linux</p></a></th>
+							<th><a href="#sec_linux"><p class="tocheading">1 Building on Linux and macOS</p></a></th>
 							<th><a href="#sec_win_vs"><p class="tocheading">2.1.2 Visual Studio 2019</p></a></th>
 						</tr>
 						<tr>
-							<th><a href="#sec_linux_mpi"><p class="tocheading">1.1 Parallel Build with MPI</p></a></th>
+							<th><a href="#sec_linux_compile"><p class="tocheading">1.1 Compiling OSTRICH</p></a></th>
 							<th><a href="#sec_vs_config"><p class="tocheading">2.2 Importing OSTRICH into Visual Studio</p></a></th>
 						</tr>
 						<tr>
-							<th><a href="#sec_linux_serial"><p class="tocheading">1.2 Serial build</p></a></th>
+							<th><a href="#sec_linux_serial"><p class="tocheading">1.2 Running with a Single Process</p></a></th>
 							<th><a href="#sec_vs_dependencies"><p class="tocheading">2.3 Adding Dependencies into Visual Studio</p></a></th>
 						</tr>
 						<tr>
-							<th><a href="#sec_linux_database"><p class="tocheading">1.3 Serial Build with Database Output</p></a></th>
+							<th><a href="#sec_linux_options"><p class="tocheading">1.3 Warning and Security Options</p></a></th>
 							<th><a href="#sec_vs_depend_mpi"><p class="tocheading">2.3.1 Microsoft MPI</p></a></th>
 						</tr>
 						<tr>
-							<th><a href="#sec_windows"><p class="tocheading">2 Building on Windows</p></a></th>
+							<th><a href="#sec_win"><p class="tocheading">2 Building on Windows</p></a></th>
 							<th><a href="#sec_vs_depend_msado"><p class="tocheading">2.3.2 Microsoft ADO</p></a></th>
 						</tr>
 						<tr>
@@ -151,61 +151,24 @@
 						</tr>						
 					</table>
 					
-					<h1 id="sec_linux">1 Building on Linux</h1>
+					<h1 id="sec_linux">1 Building on Linux and macOS</h1>
 					<p align="justify">
-						A user may need to build from source on Linux to ensure that all OSTRICH dependencies are correctly referenced. While OSTRICH is by and large self
-						contained, there are limited external dependencies that will need to be satisfied for the toolkit to operate correctly. If a user makes modifications
-						to the source code, OSTRICH will also need to be recompiled prior to use.
+						A user may need to build from source to ensure that all OSTRICH dependencies are correctly referenced. If a user makes modifications to the source code,
+						OSTRICH will also need to be recompiled prior to use. A makefile is included within the make directory of the repository to facilitate building on Linux
+						and macOS. The following must be installed before OSTRICH can be compiled:
 					</p>
-					<p align="justify">
-						A makefile is included within the source directory to facilitate building on Linux. The makefile includes the three most common OSTRICH use configurations, 
-						and it should be sufficient for the majority of users. Users may need to add directories to the environment path if a non-standard Linux configuration
-						is being utilized.
-					</p>
+					<ul align="justify">
+						<li><b>MPI:</b> An MPI installation, such as Open MPI or Intel MPI, with its compiler command (mpic++ or mpiicpx) available on the system path.</li>
+						<li><b>C++20 compiler:</b> A compiler and C++ standard library that support the C++20 standard, including the &lt;format&gt; header. For the GCC compiler
+							stack, this requires GCC 13 or newer. On Linux, the Intel compiler uses the standard library of the installed GCC, so the same GCC version is needed.</li>
+						<li><b>Make:</b> GNU Make. On macOS, this is included in the Xcode Command Line Tools along with the Apple Clang compiler. A recent version of the tools is
+							required; Apple Clang 21 has been confirmed to work.</li>
+					</ul>
 					
-					<h2 id="sec_linux_mpi">1.1 Parallel build with MPI</h2>
+					<h2 id="sec_linux_compile">1.1 Compiling OSTRICH</h2>
 					<p align="justify">
-						This should be the default build option a user should follow unless a specific need requires one of the other options. Building OSTRICH with MPI gives
-						a user the option to start OSTRICH in parallel mode. This allows OSTRICH to take advantage of solving multiple models simultanteously, if the selected 
-						algorithm supports parallel solutions. However, the MPI enabled build can also be utilized in a serial configuration by specifying a single process. 
-						This flexibility allows a user to compile OSTRICH once on a given machine and use it across different scenarios.
-					</p>
-					<p align="justify">
-						The MPI build supports both Intel and GCC compilers, if available on a system. To compile MPI enabled OSTRICH using the GCC compiler stack, from within 
-						the make directory issue the following:
-					</p>
-					<p align="center">
-						<code>
-							make GCC_MPI
-						</code>
-					</p>
-					<p align="justify">
-						To compile MPI enabled OSTRICH using the Intel compiler stack, from within the make directory issue the following:
-					</p>
-					<p align="center">
-						<code>
-							make ICC_MPI
-						</code>
-					</p>
-					<p align="justify">
-						Both methods require an MPI installation to be available on the system path. If MPI is not enabled on the machine, OSTRICH will not compile.
-					</p>
-					
-					<h2 id="sec_linux_serial">1.2 Serial build </h2>
-					<p align="justify">
-						OSTRICH can also be built in serial mode. Models, even when a parallel algorithm is selected, will be solved sequentially one after the other.
-						No speedup will therefore be available from using a parallelized algorithm. This can be helpful when trying to debug a model or when a model
-						solves quickly to not require the performance benefits of parallelization.
-					</p>
-					<p align="justify">
-						The OSTRICH source code is configured for MPI and would not build in serial mode without a special provision. To support a serial build process, 
-						the makefile targets MPI stub files within the extern folder of the repository. This provides the required MPI functions to allow the code to 
-						compile which block OSTRICH from parallelizing those operations. The extern folder must therefore be provided along with the src folder for the 
-						build to be successful. 
-					</p>
-					<p align="justify">
-						The serial build supports both Intel and GCC compilers, if available on a system. To compile serial OSTRICH using the GCC compiler stack, from within 
-						the make directory issue the following:
+						The makefile supports both the GCC and Intel compiler stacks. To compile OSTRICH using the GCC compiler stack, from within the make directory issue the
+						following:
 					</p>
 					<p align="center">
 						<code>
@@ -213,41 +176,94 @@
 						</code>
 					</p>
 					<p align="justify">
-						To compile serial OSTRICH using the Intel compiler stack, from within the make directory issue the following:
+						This target runs mpic++, which uses the compiler that MPI was configured with. On macOS, this is typically Apple Clang rather than GCC, and the same target
+						is used. To compile OSTRICH using the Intel compiler stack, from within the make directory issue the following:
 					</p>
 					<p align="center">
 						<code>
 							make ICC
 						</code>
 					</p>
+					<p align="justify">
+						Both targets create an executable named OstrichMPI within the make directory. All of the source files are recompiled each time. Issuing make without a target
+						lists the available targets.
+					</p>
 					
-					<h2 id="sec_linux_database">1.3 Serial build with database output </h2>
+					<h2 id="sec_linux_serial">1.2 Running with a single process</h2>
 					<p align="justify">
-						The third method for building OSTRICH is database mode. This utilizes file operations to simulate standard MPI operations. Like the serial build process,
-						the makefile targets MPI stup files within the extern folder of the repository. This provides the required MPI functions to allow the code to 
-						compile which block OSTRICH from parallelizing those operations. The extern folder must therefore be provided along with the src folder for the 
-						build to be successful. 
+						Earlier versions of the makefile included separate targets for serial and database builds. These have been removed, and OSTRICH is now always built with MPI.
+						The same executable can be used to solve models one after the other, which can be helpful when debugging a model or when a model solves too quickly to benefit
+						from parallelization.
 					</p>
 					<p align="justify">
-						Although the database mode is available, this is by far the least used configuration of OSTRICH. If this mode is utilized, it is strongly suggested that 
-						the user perform a limited run or reduced test case to confirm that OSTRICH behaves as expected for the selected algorithm. 
-					</p>
-					<p align="justify">
-						The database build supports both Intel and GCC compilers, if available on a system. To compile database OSTRICH using the GCC compiler stack, from within 
-						the make directory issue the following:
+						By default, the first process only coordinates the analysis and does not solve models. To run with a single process, the first process must be told to also
+						solve models by adding the following line to the OSTRICH input file, outside of any Begin and End section:
 					</p>
 					<p align="center">
 						<code>
-							make GCC_DB
+							SolveOnPrimary yes
 						</code>
 					</p>
 					<p align="justify">
-						To compile database OSTRICH using the Intel compiler stack, from within the make directory issue the following:
+						OSTRICH can then be started with one process:
 					</p>
 					<p align="center">
 						<code>
-							make ICC_DB
+							mpirun -n 1 [path]/OstrichMPI
 						</code>
+					</p>
+					<p align="justify">
+						Without this setting, a run with a single process will wait indefinitely because no process is available to solve the model. Alternatively, start OSTRICH with
+						two processes, one to coordinate the analysis and one to solve the models.
+					</p>
+
+					<h2 id="sec_linux_options">1.3 Warning and security options</h2>
+					<p align="justify">
+						Both targets use a common set of compiler options that report possible coding mistakes and make the executable more resistant to memory errors. These options are
+						enabled by default and are grouped into three variables at the top of the makefile.
+					</p>
+					<p align="justify">
+						<b>WARN_FLAGS</b> contains the compiler warnings. Warnings are printed during compilation but do not stop the build. A large number of
+						warnings from the existing source code is currently expected.
+					</p>
+					<ul align="justify">
+						<li><b>-Wall -Wextra:</b> Report common coding mistakes.</li>
+						<li><b>-Wformat -Wformat-security:</b> Report incorrect or unsafe printf-style format strings.</li>
+					</ul>
+					<p align="justify">
+						<b>HARDEN_CFLAGS</b> contains the security options used when compiling. If one of the run time checks fails, OSTRICH is stopped immediately rather than
+						continuing with corrupted memory.
+					</p>
+					<ul align="justify">
+						<li><b>-fstack-protector-strong:</b> Detects buffer overflows on the stack at run time.</li>
+						<li><b>-U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=2:</b> Checks for buffer overflows in common C library functions. This requires an optimization level of -O1 or
+							higher; the makefile uses -O3. This option has no effect on macOS.</li>
+						<li><b>-D_GLIBCXX_ASSERTIONS:</b> Enables inexpensive bounds checks in the GNU C++ standard library. This option has no effect with other standard libraries,
+							including the one used by Apple Clang.</li>
+						<li><b>-fPIE:</b> Generates code that can be loaded at a randomized memory address.</li>
+						<li><b>-fstack-clash-protection:</b> Prevents large stack allocations from skipping past the end of the stack into other memory. This option is only added on
+							Linux.</li>
+					</ul>
+					<p align="justify">
+						<b>HARDEN_LDFLAGS</b> contains the security options used when linking. These options are only added on Linux; macOS executables are loaded at a randomized
+						address by default.
+					</p>
+					<ul align="justify">
+						<li><b>-pie:</b> Creates an executable that can be loaded at a randomized memory address.</li>
+						<li><b>-Wl,-z,relro,-z,now:</b> Resolves library functions at startup and then makes the table of their addresses read-only.</li>
+						<li><b>-Wl,-z,noexecstack:</b> Prevents code from being run from the stack.</li>
+					</ul>
+					<p align="justify">
+						It is recommended to keep these options enabled. If a compiler does not support one of them, a variable can be replaced from the command line without editing the
+						makefile. For example, the following compiles OSTRICH without any of the security options:
+					</p>
+					<p align="center">
+						<code>
+							make GCC HARDEN_CFLAGS= HARDEN_LDFLAGS=
+						</code>
+					</p>
+					<p align="justify">
+						A value given on the command line replaces the entire variable. To remove only one option, list the options that should be kept, enclosed in quotation marks.
 					</p>
 					
 					<h1 id="sec_win">2 Building on Windows</h1>
@@ -280,7 +296,8 @@
 					<h3 id="sec_win_vs"> 2.1.2 Visual Studio 2019 </h3>
 					<p align="justify">
 						Visual Studio 2019 is utilized to provide both a compiler and IDE in which to structure project dependencies. The free Community version is sufficient,
-						which can be downloaded from <a href="https://visualstudio.microsoft.com/">Microsoft directly</a>.
+						which can be downloaded from <a href="https://visualstudio.microsoft.com/">Microsoft directly</a>. Version 16.11.14 or newer is required for the C++20 features used
+						by OSTRICH.
 					</p>
 					<p align="justify">
 						Visual Studio does not install the C++ components by default. Additional components must be selected during the Visual Studio installation based on
@@ -324,8 +341,8 @@
 					
 					<h2 id="sec_vs_dependencies">2.3 Adding dependencies into Visual Studio</h2>
 					<p align="justify">
-						The external libraries OSTRICH uses also need to be added. These steps will add the libaries into Visual Studio.
-					<p>
+						The external libraries OSTRICH uses also need to be added. These steps will add the libraries into Visual Studio.
+					</p>
 					<h3 id="sec_vs_depend_mpi">2.3.1 Microsoft MPI</h3>
 					<p align="justify">
 						Right click on Resource Files within the Solution Explorer and select "Add->Existing Item". If you've installed the MPI SDK into the default 
@@ -348,9 +365,9 @@
 					</p>
 					
 					<p align="justify">
-						OSTRICH is setup to use the C++ 2017 standard. By default, Visual Studio utilizes an older 2014 C++ standard and must be told to build against the newer
+						OSTRICH is setup to use the C++20 standard. By default, Visual Studio utilizes an older 2014 C++ standard and must be told to build against the newer
 						standard. Within the "Configuration Properties->General" page, there is the option to set the "C++ Language Standard". Update this to be the "ISO 
-						C++ 17 Standard"
+						C++20 Standard".
 					</p>
 					
 					<p align="justify">
@@ -358,10 +375,15 @@
 						compiler stacks that aren't default in the C++ standards. To force the Microsoft compiler to use the default functions, we need to add a flag into 
 						the preprocessor options. With the Property Pages, open "Configuration Properties->C/C++->Preprocessor". Within the "Preprocessor Definitions" box,
 						add _CRT_SECURE_NO_WARNINGS. This will tell the compiler to default to the C++ standard. Additionally, there is an known issue with how Visual Studio
-						handles the C++ 2017 byte type. To force Visual Studio to compile correctly against the C++ 2017 standard, the "_HAS_STD_BYTE=0" option must also be 
+						handles the byte type introduced in C++ 2017. To force Visual Studio to compile correctly, the "_HAS_STD_BYTE=0" option must also be
 						added to the "Preprocessor Definitions" box.
 					</p>
 					
+					<p align="justify">
+						The warning and security options described in <a href="#sec_linux_options">Section 1.3</a> are part of the makefile and are not applied to Visual Studio
+						builds.
+					</p>
+
 					<h2 id="sec_vs_troubleshooting">2.5 Troubleshooting</h2>
 					<p align="justify">
 						If you're seeing header missing issues, double check that the configuration you set the compilation options for is the same as the one that is 
