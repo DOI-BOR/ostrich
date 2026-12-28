@@ -117,7 +117,7 @@
 									<p align="left">Initial Publication:</p>
 									<time class="time" datetime="2015-11-01">April 11, 2021</time>
 									<p align="left">Modified:</p>
-									<time class="time" datetime="2026-11-02">November 2, 2026</time>
+									<time class="time" datetime="2026-12-25">December 25, 2026</time>
 								</div>
 							</header>
 							<p align="justify">
@@ -161,11 +161,41 @@ EndSamplingAlg
 							iteration in which the best solution does not improve.</li>
 							<li><b>Output:</b> The best solution and the relative change (in percent) of the best objective are reported in the OSTRICH run record after each iteration.
 							The objective function of every sample is recorded in the OstModelN.txt file of the processor that evaluated it.</li>
-							<li><b>Warm start:</b> If WarmStart is set to yes, the analysis resumes at the iteration after the last one in the OSTRICH run record, starting from the best
-							solution found in the OstModelN.txt files. If Caching is set to yes, previously evaluated parameter sets are not solved again. The search directions cannot be
-							recovered and are reset to their initial values.</li>
+							<li><b>Warm start:</b> Set OstrichWarmStart to yes to resume an interrupted or finished analysis (see <a href="#warmstart">Warm Start</a>).</li>
 							<li><b>Initial parameter sets:</b> User-defined parameter sets supplied in a BeginInitParams/EndInitParams group are not yet supported and are ignored.</li>
 							<li><b>Calibration statistics:</b> Calibration statistics are not yet computed when the objective function is WSSE.</li>
+						</ul>
+
+						<h1 id="warmstart">Warm Start</h1>
+						<p align="justify">
+							The sampling algorithm supports checkpoint warm start. How to resume an analysis, and the behavior shared by every algorithm with checkpoint warm start,
+							are described in <a href="../solution/warm_start.html">Warm Start</a>. This section describes what is specific to the sampling algorithm.
+						</p>
+						<p align="justify">
+							The analysis is checkpointed every iteration to OstSmpIteration_&lt;i&gt;.txt, where &lt;i&gt; is the iteration number. Iteration zero is the initial Latin
+							Hypercube sample. The sections of the file are:
+						</p>
+						<ul align="justify">
+							<li><b>Pending:</b> written before the samples are solved. Holds the settings, the parameters and bounds, the best solution, standard deviations and
+							forward weights carried into the iteration, and the samples.</li>
+							<li><b>Evaluated:</b> appended once the iteration has been solved and recorded. Holds the best solution, standard deviations and forward weights for the
+							next iteration.</li>
+							<li><b>Complete:</b> appended to the file of the last iteration when the analysis ends.</li>
+						</ul>
+						<p align="justify">
+							An interrupted iteration is completed with the same samples. The random number sequence is continued from where it stopped, so if RandomSeed is set and the
+							input file is unchanged, the remaining iterations are the same as if the analysis had not been interrupted. With caching enabled, reused objectives are
+							rounded as in the OstModelN.txt files, which can cause small differences.
+						</p>
+						<p align="justify">
+							Changes to the input file are reconciled as follows:
+						</p>
+						<ul align="justify">
+							<li><b>MaxEvaluations:</b> The number of samples per iteration is kept, and the number of iterations is changed to use the new budget. The samples that were
+							already solved are included in the total, and a remainder that is too small for a whole iteration is not used. Raising the value extends an analysis that
+							had finished, and widens the search radius again. An interrupted iteration is always completed.</li>
+							<li><b>Parameter bounds:</b> Interrupted samples are moved inside the new bounds. If the best solution is outside them, it is moved inside and solved again
+							as the first sample of the next iteration. If no iterations are left, one more is added to solve it.</li>
 						</ul>
 						
 						<h1>References</h1>
