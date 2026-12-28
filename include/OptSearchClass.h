@@ -17,6 +17,7 @@ Algorithm base class. Independent evaluations are submitted to the evaluator tog
 
 // Include C++ classes
 #include <functional>
+#include <string>
 #include <vector>
 
 // Include custom classes
@@ -36,6 +37,13 @@ class OptSearchClass2 {
         // Available 1-D search methods
         enum SearchMethod { SEARCH_GOLDEN_SECTION = 0, SEARCH_BRENT = 1 };
 
+        // Run-time metrics, which an algorithm saves and restores when it is warm started
+        struct Counters {
+            int bracketing = 0;                                  // Evaluations used to bracket the minimum
+            int goldenSection = 0;                               // Evaluations used by the Golden Section method
+            int brent = 0;                                       // Evaluations used by the Brent method
+        };
+
         // Define constructors and destructors
         OptSearchClass2(ParameterGroup* pParamGroup, Evaluator evaluator);
         ~OptSearchClass2(void) { DBG_PRINT("OptSearchClass2::DTOR"); Destroy(); }
@@ -47,6 +55,11 @@ class OptSearchClass2 {
 
         // Output functions
         void WriteMetrics(FILE* pFile);                          // Function to write the line search setup and metrics
+
+        // Warm start functions
+        std::string DescribeSettings(void);                      // Function to describe the settings on one line, to compare them between runs
+        Counters GetCounters(void);                              // Function to get the metrics, to save them in a checkpoint
+        void SetCounters(const Counters& counters);              // Function to set the metrics from a checkpoint
 
     private:
         // Bracketing triplet of step sizes and associated objectives

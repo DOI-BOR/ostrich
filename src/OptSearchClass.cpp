@@ -10,6 +10,9 @@ solved concurrently.
 // Include the class header
 #include "OptSearchClass.h"
 
+// Include C++ classes
+#include <format>                                                       // std::format, for describing the settings
+
 // Golden section constants
 static const double gCGOLD2 = (0.5 * (3.00 - sqrt(5.00)));
 static const double gGOLD2 = (2.0 - (0.5 * (3.00 - sqrt(5.00))));
@@ -59,6 +62,39 @@ void OptSearchClass2::WriteMetrics(FILE* pFile) {
     fprintf(pFile, "Bound Min Evals      : %d\n", m_BoundMinCount);
     fprintf(pFile, "Golden Section Evals : %d\n", m_GoldSectCount);
     fprintf(pFile, "Brent Evals          : %d\n", m_BrentCount);
+}
+
+/**************************************************************************************************************************************************************
+DescribeSettings()
+
+Describes the line search settings on one line, with single spaces between the words. A warm start compares the description with the one saved by the previous
+run to report changed settings.
+**************************************************************************************************************************************************************/
+std::string OptSearchClass2::DescribeSettings(void) {
+
+    // Name of the search method, as used in the input file, followed by its convergence value
+    const std::string method = (m_SearchType == SEARCH_GOLDEN_SECTION) ? "GoldenSection" : "Brent";
+    return std::format("{} convergence {}", method, m_SearchConvVal);
+}
+
+/**************************************************************************************************************************************************************
+GetCounters()
+
+Returns the run-time metrics, so that they can be saved in a checkpoint.
+**************************************************************************************************************************************************************/
+OptSearchClass2::Counters OptSearchClass2::GetCounters(void) {
+    return { m_BoundMinCount, m_GoldSectCount, m_BrentCount };
+}
+
+/**************************************************************************************************************************************************************
+SetCounters()
+
+Sets the run-time metrics from a checkpoint, so that they continue from the previous run.
+**************************************************************************************************************************************************************/
+void OptSearchClass2::SetCounters(const Counters& counters) {
+    m_BoundMinCount = counters.bracketing;
+    m_GoldSectCount = counters.goldenSection;
+    m_BrentCount = counters.brent;
 }
 
 /**************************************************************************************************************************************************************
