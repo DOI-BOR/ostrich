@@ -23,6 +23,9 @@ Original C++ port by L. Shawn Matott (2014) of Bryan Tolson's parallel Fortran D
 
 // Include C++ classes
 #include <vector>
+#include <filesystem>
+#include <limits>
+#include <optional>
 #include <string>
 #include <iostream>
 
@@ -34,6 +37,52 @@ Original C++ port by L. Shawn Matott (2014) of Bryan Tolson's parallel Fortran D
 #include "ParameterABC.h"
 #include "Exception.h"
 #include "Utility.h"
+
+
+/**************************************************************************************************************************************************************
+Warm start checkpoint
+
+The whole search is a single step, so it is checkpointed to one file, OstPddsSearch_0.txt, which grows as the search progresses:
+- A pending section holds the settings, the parameters and the state of the search. It is written when the search starts, and again each time it is resumed.
+- A candidates section is written before each set of candidates is solved, and a results section after the set is solved and recorded.
+- An evaluated section and a completion marker are written once the search ends.
+A warm start reads the file from the top and replays the results, which rebuilds the search as it was when it stopped.
+**************************************************************************************************************************************************************/
+
+// Progress of the search held in the checkpoint file
+enum class PddsCheckpointStatus {
+    Pending,                                                            // Search not finished
+    Evaluated,                                                          // Search finished and recorded
+    Complete                                                            // Analysis finished
+};
+
+// State of the search rebuilt from the checkpoint file, used to restore the search when warm starting
+struct PddsCheckpoint {
+    // Identification of the checkpoint
+    std::filesystem::path file;                                         // Checkpoint file the state was read from
+    int version = 0;                                                    // Checkpoint format version
+    int search = 0;                                                     // Search number, which is always zero
+    PddsCheckpointStatus status = PddsCheckpointStatus::Pending;        // Progress of the search
+
+    // Settings of the analysis when the checkpoint was written, compared with the input file when warm starting
+    int maxIterations = 0;                                              // Maximum number of objective function evaluations
+    double perturbation = 0.0;                                          // Perturbation value
+    std::string useOpt;                                                 // Special user option
+    double alpha = 0.0;                                                 // Perturbation probability used by the no-rand-num option
+    double beta = 0.0;                                                  // Perturbation multiplier used by the no-rand-num option
+    int batchSize = 0;                                                  // Number of candidates solved concurrently
+
+    // Parameters, in the order used by every candidate, with their bounds
+    std::vector<std::string> parameterNames;                            // Parameter names
+    std::vector<double> lowerBounds;                                    // Lower bound of each parameter (transformed)
+    std::vector<double> upperBounds;                                    // Upper bound of each parameter (transformed)
+
+    // State of the search
+    int evaluations = 0;                                                // Number of evaluations finished
+    double bestObjective = std::numeric_limits<double>::infinity();     // Objective of the best solution
+    std::vector<double> bestAlternative;                                // Best solution, empty before the first evaluation
+    std::vector<std::vector<double>> candidates;                        // Candidates without results, which were being solved when the search stopped
+};
 
 
 class PDDSAlgorithm : public Algorithm {
@@ -64,14 +113,41 @@ class PDDSAlgorithm : public Algorithm {
         // Solution tracking variables
         int m_CurIter = 0;                                                  // Number of objective function evaluations performed
         int m_BatchSize = 1;                                                // Number of candidates solved concurrently
+        std::vector<std::vector<double>> m_Candidates;                      // Candidates to solve next
+
+        // Warm start tracking variables
+        bool m_bResumed = false;                                            // true: the search resumed from a checkpoint
+        int m_ResumedEvaluation = -1;                                       // Number of evaluations finished when the search stopped
+        PddsCheckpointStatus m_ResumedStatus = PddsCheckpointStatus::Pending;   // Status of the checkpoint the search resumed from
+        int m_ResumedSolves = -1;                                           // Model solves needed to finish the interrupted candidates (-1: none)
+        int m_ResumedCandidates = 0;                                        // Number of interrupted candidates
+        bool m_bCheckpointEvaluated = false;                                // true: the checkpoint holds the final result of the search
+        bool m_bCheckpointComplete = false;                                 // true: the checkpoint has been marked complete
+        std::vector<std::string> m_WarmStartNotes;                          // Differences between the checkpoint and the current setup
 
         // Solution functions
-        std::vector<double> Evaluate(std::vector<std::vector<double>> samples); // Function to solve a set of parameter sets and track the best solution
+        std::vector<std::vector<double>> CreateInitialSamples(void);        // Function to create the samples that initialize the search
+        std::vector<double> GenerateCandidate(int evaluation);              // Function to generate a candidate from the current best solution
+        void EvaluateCandidates(bool checkRecords);                         // Function to solve the candidates, revise the best and record improvements
         std::vector<double> CorrectParameters(std::vector<double> parameters); // Function to apply any parameter corrections
         double PerturbParam(double x_cur, ParameterABC* pParam);            // Function to generate a neighboring value for a single parameter
         void SetParameterGroup(std::vector<double> parameters);             // Function to set values into the parameter group
         void ReadInitParams(FILE* pFile, IroncladString inputFilename);     // Function to read the user-supplied initial parameter sets
         void WriteStatus(int evaluation, double objective, std::vector<double> parameters); // Function to append the current best to dds_status.out
+
+        // Start functions
+        void StartAnalysis(void);                                           // Starts a new search with the initialization samples
+        void RestoreCheckpoint(PddsCheckpoint checkpoint);                  // Restores the search from a checkpoint, reconciling changes to the setup
+
+        // Checkpoint functions. File names, formatting and parsing use the shared functions in Utility, WriteUtility2 and ReadUtility.
+        static bool CheckpointsExist(void);                                 // true if a checkpoint file is in the working directory
+        static std::string CheckpointFilePattern(void);                     // Name of the checkpoint file, for messages
+        void WriteCheckpointPending(void);                                  // Writes the settings and the state of the search
+        void WriteCheckpointCandidates(void);                               // Appends the candidates that are about to be solved
+        void WriteCheckpointResults(const std::vector<double>& objectives); // Appends the objectives of the candidates
+        void WriteCheckpointEvaluated(void);                                // Appends the final result of the search
+        void WriteCheckpointComplete(void);                                 // Marks the checkpoint as the end of the analysis
+        static std::optional<PddsCheckpoint> ReadCheckpointFile(const std::filesystem::path& path);  // Reads a checkpoint file
 };
 
 void PDDS_Program(int argC, StringType argV[]);

@@ -1212,9 +1212,9 @@ void Algorithm::ManageSingleObjectiveIterations(const std::vector<std::vector<do
             returnArray[entryAlternative] = kInfinity;
 
         } else if (const std::optional<std::size_t> cachePosition = FindInCache(parameters[entryAlternative])) {
-            // Already solved: take the cached objective
+            // Already solved: take the cached objective, which is the only value stored for a single objective solve
             m_NumCacheHits++;
-            returnArray[entryAlternative] = m_CacheObjectives[*cachePosition];
+            returnArray[entryAlternative] = m_CacheObjectives[*cachePosition].front();
 
         } else {
             // Not solved yet
@@ -1230,7 +1230,7 @@ void Algorithm::ManageSingleObjectiveIterations(const std::vector<std::vector<do
 
         // Store the objective and add it to the cache
         returnArray[alternativeIndex] = objective;
-        CacheSingleObjectiveResult(parameters[alternativeIndex], objective);
+        AddToCache(parameters[alternativeIndex], { objective });
 
         // Answer the worker's preserve-best question. The status identifies which worker sent the result.
         ManagePreserveBest(bestObjectiveIteration, objective, status);
@@ -1247,7 +1247,7 @@ void Algorithm::ManageSingleObjectiveIterations(const std::vector<std::vector<do
 
             // Store the objective and add it to the cache
             returnArray[alternativeIndex] = objective;
-            CacheSingleObjectiveResult(parameters[alternativeIndex], objective);
+            AddToCache(parameters[alternativeIndex], { objective });
 
             // Preserve the model if it is the new best. No MPI is needed; the primary worker preserves its own directory.
             if (m_bPreserveModelBest && objective < bestObjectiveIteration) {
@@ -1301,7 +1301,7 @@ void Algorithm::ManageMultiObjectiveIterations(const std::vector<std::vector<dou
         } else if (const std::optional<std::size_t> cachePosition = FindInCache(parameters[entryAlternative])) {
             // Already solved: take the cached objectives
             m_NumCacheHits++;
-            objectives[entryAlternative] = m_CacheMultiObjectives[*cachePosition];
+            objectives[entryAlternative] = m_CacheObjectives[*cachePosition];
 
         } else {
             // Not solved yet
@@ -1312,8 +1312,12 @@ void Algorithm::ManageMultiObjectiveIterations(const std::vector<std::vector<dou
     // A result from a secondary worker: the alternative index, then its objectives. DispatchAlternatives() calls this for each result.
     // The status is not needed, since preserving the best model is not available for these solutions.
     const WorkerResultHandler storeWorkerResult = [&](const std::vector<double>& message, const MPI_Status&) {
-        // Split the message into the index (first value) and the objectives (the rest), then store them
-        StoreMultiObjectiveResult(parameters, objectives, static_cast<int>(message[0]), std::vector<double>(message.begin() + 1, message.end()));
+        // Split the message into the index (first value) and the objectives (the rest)
+        const int alternativeIndex = static_cast<int>(message[0]);
+        objectives[alternativeIndex].assign(message.begin() + 1, message.end());
+
+        // Add the objectives to the cache
+        AddToCache(parameters[alternativeIndex], objectives[alternativeIndex]);
     };
 
     // A solve on the primary worker. DispatchAlternatives() calls this when SolveOnPrimary is enabled.
@@ -1323,7 +1327,8 @@ void Algorithm::ManageMultiObjectiveIterations(const std::vector<std::vector<dou
 
         try {
             // Solve the model, then store the objectives and add them to the cache. ExecuteMulti() throws if the solve fails.
-            StoreMultiObjectiveResult(parameters, objectives, alternativeIndex, m_primaryWorker.ExecuteMulti());
+            objectives[alternativeIndex] = m_primaryWorker.ExecuteMulti();
+            AddToCache(parameters[alternativeIndex], objectives[alternativeIndex]);
 
             // Preserve the output of every solve, if enabled
             if (m_bPreserveModelOutput) {
@@ -1563,35 +1568,17 @@ std::optional<std::size_t> Algorithm::FindInCache(const std::vector<double>& alt
 }
 
 /**************************************************************************************************************************************************************
-CacheSingleObjectiveResult()
+AddToCache()
 
-Adds a solved alternative and its objective to the cache, if caching is enabled.
+Adds a solved alternative and its objectives to the cache, if caching is enabled. There are m_NumObjectives objectives, so a single objective solve is stored as
+a vector of one value.
 **************************************************************************************************************************************************************/
-void Algorithm::CacheSingleObjectiveResult(const std::vector<double>& alternative, double objective) {
+void Algorithm::AddToCache(const std::vector<double>& alternative, const std::vector<double>& objectives) {
     if (m_bCaching) {
         // The two vectors are kept in step, so a position in one indexes the other
         m_CacheMembers.push_back(alternative);
-        m_CacheObjectives.push_back(objective);
+        m_CacheObjectives.push_back(objectives);
     }
-}
-
-/**************************************************************************************************************************************************************
-StoreMultiObjectiveResult()
-
-Stores the objectives of a solved alternative and adds the alternative to the cache, if caching is enabled.
-**************************************************************************************************************************************************************/
-void Algorithm::StoreMultiObjectiveResult(const std::vector<std::vector<double>>& parameters, std::vector<std::vector<double>>& objectives,
-                                          int alternativeIndex, std::vector<double> result) {
-
-    // Keep a copy for the cache before moving the result into place
-    if (m_bCaching) {
-        // The two vectors are kept in step, so a position in one indexes the other
-        m_CacheMembers.push_back(parameters[alternativeIndex]);
-        m_CacheMultiObjectives.push_back(result);
-    }
-
-    // Store the objectives at the same index as the alternative
-    objectives[alternativeIndex] = std::move(result);
 }
 
 /**************************************************************************************************************************************************************
@@ -1759,19 +1746,26 @@ std::vector<int> Algorithm::AdjustSecondaryCounts(const std::vector<std::vector<
 /**************************************************************************************************************************************************************
 UpdateCache()
 
-Replaces the single objective cache with the solves of a previous run.
+Replaces the cache with the solves of a previous run. Each solve holds its number, its objectives and then its parameter values. The number of objectives is
+set by SetMultiObjective() or SetResidualObjectives(), which must be called first if they are used.
 **************************************************************************************************************************************************************/
 void Algorithm::UpdateCache(const std::vector<std::vector<std::vector<double>>>& previousSolves) {
 
-    // Collect the objective and parameters of every solve
-    std::vector<double> objectivesRestart;
+    // Collect the objectives and parameters of every solve
+    std::vector<std::vector<double>> objectivesRestart;
     std::vector<std::vector<double>> parametersRestart;
 
     for (const auto& workerSolves : previousSolves) {
         for (const std::vector<double>& solve : workerSolves) {
-            // solve[0] is the solve number, which the cache does not need
-            objectivesRestart.push_back(solve[1]);                              // Objective
-            parametersRestart.emplace_back(solve.begin() + 2, solve.end());     // Parameter values
+            // Skip a line that was cut short before its parameters, which an interrupted run can leave behind
+            if (std::ssize(solve) <= m_NumObjectives + 1) {
+                continue;
+            }
+
+            // solve[0] is the solve number, which the cache does not need. The objectives follow it, then the parameters.
+            const auto firstParameter = solve.begin() + 1 + m_NumObjectives;
+            objectivesRestart.emplace_back(solve.begin() + 1, firstParameter);  // Objectives
+            parametersRestart.emplace_back(firstParameter, solve.end());        // Parameter values
         }
     }
 

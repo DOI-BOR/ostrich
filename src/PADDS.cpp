@@ -37,7 +37,62 @@ description of the algorithm:
 
 // Include the class header
 #include "PADDS.h"
-#include "WriteUtility2.h"
+
+// Include custom classes
+#include "WriteUtility2.h"                                              // FormatRoundTrip, for writing checkpoints
+
+// Include C++ classes
+#include <algorithm>                                                    // std::clamp, std::max and std::min
+#include <format>                                                       // std::format, for writing checkpoints and messages
+#include <fstream>                                                      // std::ifstream and std::ofstream, for the checkpoint file
+#include <span>                                                         // std::span, for the values on a checkpoint line
+#include <string_view>                                                  // std::string_view, for the checkpoint constants
+
+
+/**************************************************************************************************************************************************************
+Checkpoint constants
+
+The search is a single step, so there is one checkpoint file. Values are written in their shortest round-trip form (FormatRoundTrip) so that a restored search
+is identical to the search that was checkpointed.
+**************************************************************************************************************************************************************/
+namespace {
+
+constexpr int kCheckpointVersion = 1;                                   // Version of the checkpoint file format, checked when reading
+constexpr int kSearch = 0;                                              // Number of the only step
+constexpr std::string_view kCheckpointExtension = ".txt";               // Extension of the checkpoint file name
+
+/**************************************************************************************************************************************************************
+CheckpointStatusName()
+
+Returns the name of a checkpoint status, as reported to the user.
+**************************************************************************************************************************************************************/
+std::string_view CheckpointStatusName(PaddsCheckpointStatus status) {
+    switch (status) {
+        case PaddsCheckpointStatus::Pending: return "pending";
+        case PaddsCheckpointStatus::Evaluated: return "evaluated";
+        case PaddsCheckpointStatus::Complete: return "complete";
+    }
+
+    // Not reached, since every status is handled above
+    return "unknown";
+}
+
+/**************************************************************************************************************************************************************
+SelectionMetricKeyword()
+
+Returns the name of a selection metric, as written in the input file.
+**************************************************************************************************************************************************************/
+std::string_view SelectionMetricKeyword(int selectionMetric) {
+    switch (selectionMetric) {
+        case 0: return "Random";
+        case 1: return "CrowdingDistance";
+        case 2: return "EstimatedHyperVolumeContribution";
+        default: return "ExactHyperVolumeContribution";                 // The default of the input file
+    }
+}
+
+} // namespace
+
 
 /**************************************************************************************************************************************************************
 CTOR
@@ -182,21 +237,17 @@ void PADDS::Destroy(void) {
 /**************************************************************************************************************************************************************
 BeginAnalysis()
 
-Validate the configuration, configure the multi-objective solution and the workers, and write the setup to the primary log file
+Validates the configuration, configures the multi-objective solution and the workers, and starts or resumes the search. Either leaves the first candidates to
+solve in m_Candidates.
+
+The checkpoint file is never deleted. A new analysis (without warm start) stops with an error if a checkpoint file from a previous analysis is present, so that
+it is neither overwritten nor mistaken for the checkpoint of the new analysis.
 **************************************************************************************************************************************************************/
 void PADDS::BeginAnalysis(void) {
 
     // Get MPI information
     int numberOfMpiProcesses;
     MPI_Comm_size(MPI_COMM_WORLD, &numberOfMpiProcesses);
-
-    // Warm start is not available for PADDS. Log the request and continue with a new analysis.
-    if (m_bWarmStart) {
-        char msg[DEF_STR_SZ];
-        sprintf(msg, "Warm start is not available for the %s algorithm. A new analysis will be performed.", m_SetupName.c_str());
-        LogError(ERR_FILE_IO, msg);
-        std::cout << msg << std::endl;
-    }
 
     // The workers compute the objectives as the WSSE of each observation group. Other objective functions are not yet supported.
     if (m_ObjFuncId != OBJ_FUNC_WSSE) {
@@ -229,100 +280,377 @@ void PADDS::BeginAnalysis(void) {
         m_S_max.push_back(m_pParamGroup->GetParamPtr(i)->GetUpperBoundTransformed());
     }
 
-    // Configure the multi-objective solution and initialize the workers
+    // Configure the multi-objective solution. The number of objectives is also needed to read the previous solves below.
     SetMultiObjective(m_num_objs);
+
+    // Perform initial warm start recovery, if needed
     std::vector<int> solveCounts(numberOfMpiProcesses, 0);
+    std::optional<PaddsCheckpoint> checkpoint;
+
+    if (m_bWarmStart) {
+        // Read the checkpoint of the previous analysis. Warm start cannot continue without one.
+        checkpoint = ReadCheckpointFile();
+        if (!checkpoint) {
+            StopWithError(std::format("Warm start requested, but no usable {} checkpoint ({}) was found in {}. Warm start requires a previous analysis "
+                                      "run with checkpointing.", m_SetupName, CheckpointPath().string(), std::filesystem::current_path().string()), ERR_FILE_IO);
+        }
+
+        // Recover the previous model solves, so that the solve counters continue and the solves are in the cache
+        solveCounts = RestorePreviousSolves();
+
+    } else if (CheckpointsExist()) {
+        // Checkpoint files are never deleted or overwritten by a new analysis, so stop before anything is written and let the user decide
+        StopWithError(std::format("A checkpoint file from a previous {} analysis ({}) was found in {}. To resume that analysis, set OstrichWarmStart to "
+                                  "yes. To start a new analysis, move or delete this file first.",
+                                  m_SetupName, CheckpointPath().string(), std::filesystem::current_path().string()), ERR_FILE_IO);
+    }
+
+    // Initialize the workers
     ConfigureWorkers(solveCounts);
+
+    // Restore the previous search, or start a new one
+    if (m_bWarmStart) {
+        RestoreCheckpoint(std::move(*checkpoint));
+    } else {
+        StartAnalysis();
+    }
+}
+
+/**************************************************************************************************************************************************************
+StartAnalysis()
+
+Starts a new search. The output files are started and the initial solutions are created. The initial solutions are solved by Optimize().
+**************************************************************************************************************************************************************/
+void PADDS::StartAnalysis(void) {
 
     // Write the information to the primary log file
     WriteSetup2(m_SetupName, m_ExecCmd, m_pObjFunc->GetObjFuncStr(), m_num_dec, m_pParamGroup->GetNumTiedParams(), GetNumObservations());
     WriteStartingMetrics();
+
+    // Start the file that records the probability of perturbing each decision variable
+    if (FILE* pPnFile = fopen("OstPADDSPn.txt", "w")) {
+        fprintf(pPnFile, "EVAL  Pn\n");
+        fclose(pPnFile);
+    }
+
+    // Create the initial solutions
+    m_Candidates = CreateInitialCandidates();
+
+    // Checkpoint the start of the search
+    WriteCheckpointPending();
+}
+
+/**************************************************************************************************************************************************************
+RestoreCheckpoint()
+
+Restores the search from a checkpoint. The parameters and the objectives must match the current setup, otherwise the analysis stops with an error. Other
+differences are reconciled and reported:
+- Algorithm settings take their values from the current input file. The perturbation probability follows the current budget, so raising MaxIterations widens
+  the search again.
+- If the number of processes changed, interrupted candidates are finished as they were, and later batches use the new size.
+- If the parameter bounds changed, the search is moved inside them (see ApplyChangedBounds()).
+Nothing is written to the checkpoint if there is nothing left to solve and the archives are unchanged.
+**************************************************************************************************************************************************************/
+void PADDS::RestoreCheckpoint(PaddsCheckpoint checkpoint) {
+
+    // Reports a difference to the console and keeps it for the ending metrics
+    const auto note = [this](std::string text) {
+        std::cout << "Warm start: " << text << std::endl;
+        m_WarmStartNotes.push_back(std::move(text));
+    };
+
+    //---------------------------------------------------------------------------------------------------------------------------------------------------------
+    // Parameters and objectives
+    //---------------------------------------------------------------------------------------------------------------------------------------------------------
+    // Both must be the same, in the same order, for the archived solutions to have the same meaning
+    const std::string fileName = checkpoint.file.filename().string();
+    if (checkpoint.parameterNames != ParameterNames()) {
+        StopWithError(std::format("The parameters in {} do not match the parameters in the input file. Warm start requires the same parameters, in the "
+                                  "same order, as the previous analysis.", fileName), ERR_MISMATCH);
+    }
+    if (checkpoint.objectiveNames != ObjectiveNames()) {
+        StopWithError(std::format("The objectives in {} do not match the observation groups in the input file. Warm start requires the same observation "
+                                  "groups, in the same order, as the previous analysis.", fileName), ERR_MISMATCH);
+    }
+
+    //---------------------------------------------------------------------------------------------------------------------------------------------------------
+    // State of the search
+    //---------------------------------------------------------------------------------------------------------------------------------------------------------
+    // Start from the last pending section
+    m_CurIter = checkpoint.evaluations;
+    m_InitialEvaluations = checkpoint.initialEvaluations;
+    m_NumDuplicates = checkpoint.duplicates;
+    m_dominance_flag = checkpoint.dominanceFlag;
+    m_NonDom = std::move(checkpoint.nonDominated);
+    m_Dom = std::move(checkpoint.dominated);
+
+    // Add the results solved since then, using the same rules as the search
+    for (PaddsSolvedSet& solvedSet : checkpoint.solvedSets) {
+        // The first set holds the initial solutions
+        if (m_CurIter == 0) { m_InitialEvaluations = static_cast<int>(solvedSet.candidates.size()); }
+
+        for (std::size_t entryCandidate = 0; entryCandidate < solvedSet.candidates.size(); entryCandidate++) {
+            AddToArchives(solvedSet.candidates[entryCandidate], solvedSet.objectives[entryCandidate]);
+        }
+    }
+    m_Candidates = std::move(checkpoint.candidates);
+    std::cout << std::format("Warm start: resuming from {} after evaluation {} ({})", fileName, m_CurIter, CheckpointStatusName(checkpoint.status))
+              << std::endl;
+
+    // Keep how the search resumed, for Optimize() and the ending metrics
+    m_bResumed = true;
+    m_ResumedEvaluation = m_CurIter;
+    m_ResumedStatus = checkpoint.status;
+    m_bCheckpointEvaluated = (checkpoint.status != PaddsCheckpointStatus::Pending);
+    m_bCheckpointComplete = (checkpoint.status == PaddsCheckpointStatus::Complete);
+
+    //---------------------------------------------------------------------------------------------------------------------------------------------------------
+    // Settings. The current values from the input file are used, and any change is reported.
+    //---------------------------------------------------------------------------------------------------------------------------------------------------------
+    if (checkpoint.maxIterations != m_maxiter) {
+        note(std::format("MaxIterations changed from {} to {}", checkpoint.maxIterations, m_maxiter));
+    }
+    if (checkpoint.perturbation != m_fraction1) {
+        note(std::format("PerturbationValue changed from {} to {}", checkpoint.perturbation, m_fraction1));
+    }
+    if (checkpoint.selectionMetric != SelectionMetricKeyword(m_Select_metric)) {
+        note(std::format("SelectionMetric changed from {} to {}", checkpoint.selectionMetric, SelectionMetricKeyword(m_Select_metric)));
+    }
+
+    // Batch size, which follows the number of processes
+    if (checkpoint.batchSize != m_BatchSize) {
+        note(std::format("Batch size changed from {} to {}", checkpoint.batchSize, m_BatchSize));
+    }
+
+    //---------------------------------------------------------------------------------------------------------------------------------------------------------
+    // Candidates to solve next
+    //---------------------------------------------------------------------------------------------------------------------------------------------------------
+    // If the search stopped before its first candidates were checkpointed, create the initial solutions now
+    if (m_CurIter == 0 && m_Candidates.empty()) {
+        m_Candidates = CreateInitialCandidates();
+    }
+
+    // If the budget was lowered, drop the interrupted candidates that no longer fit within it
+    const std::size_t remaining = std::max(0, m_maxiter - m_CurIter);
+    if (m_Candidates.size() > remaining) {
+        m_Candidates.resize(remaining);
+    }
+
+    //---------------------------------------------------------------------------------------------------------------------------------------------------------
+    // Parameter bounds
+    //---------------------------------------------------------------------------------------------------------------------------------------------------------
+    bool boundsChanged = false;                                         // true if any parameter's bounds changed
+    for (int entryParameter = 0; entryParameter < m_num_dec; entryParameter++) {
+        const double previousLower = checkpoint.lowerBounds[entryParameter];
+        const double previousUpper = checkpoint.upperBounds[entryParameter];
+
+        // Report each parameter whose bounds changed
+        if (m_S_min[entryParameter] != previousLower || m_S_max[entryParameter] != previousUpper) {
+            boundsChanged = true;
+            note(std::format("Bounds of {} changed from [{}, {}] to [{}, {}]", checkpoint.parameterNames[entryParameter], previousLower, previousUpper,
+                             m_S_min[entryParameter], m_S_max[entryParameter]));
+        }
+    }
+
+    // Move the search inside the new bounds
+    const bool archivesChanged = boundsChanged && ApplyChangedBounds();
+    if (archivesChanged) {
+        note("Previous solutions outside the new bounds were removed from the archives. Non-dominated ones are moved inside and solved again, as the "
+             "budget allows");
+
+        // Record the archive that remains, since it is no longer the last one recorded
+        if (!m_NonDom.empty()) {
+            WriteArchiveRecord(m_CurIter, static_cast<double>(std::max(0, m_maxiter - m_CurIter)));
+        }
+    }
+    m_ResumedCandidates = static_cast<int>(m_Candidates.size());
+
+    // The selection metric is not checkpointed, since it follows from the archive
+    Calc_Z();
+
+    // Checkpoint the reconciled state, if the search continues or its result changed
+    if (!m_Candidates.empty() || m_CurIter < m_maxiter || archivesChanged) {
+        WriteCheckpointPending();
+    }
+}
+
+/**************************************************************************************************************************************************************
+ApplyChangedBounds()
+
+Moves a restored search inside the current parameter bounds. The interrupted candidates are moved inside them. Archived solutions outside the bounds are no
+longer valid, so they are removed, and the archives are rebuilt from the solutions that remain because some may no longer be dominated.
+
+A solution that has to move was never solved at its new position. The non-dominated solutions that were removed are therefore moved inside the bounds and
+solved again as the next evaluations, in place of any interrupted candidates. They are limited to the remaining budget, but at least one is solved if the
+archive would otherwise be empty. Returns true if any solution was removed.
+**************************************************************************************************************************************************************/
+bool PADDS::ApplyChangedBounds(void) {
+
+    // Returns a copy of a parameter set, moved inside the current bounds
+    const auto clampToBounds = [this](std::vector<double> values) {
+        for (int entryParameter = 0; entryParameter < m_num_dec; entryParameter++) {
+            values[entryParameter] = std::clamp(values[entryParameter], m_S_min[entryParameter], m_S_max[entryParameter]);
+        }
+        return values;
+    };
+
+    // Move the interrupted candidates inside the bounds
+    for (Candidate& candidate : m_Candidates) {
+        candidate.X = ApplyParameterGroup(clampToBounds(candidate.X));
+    }
+
+    // Separate the solutions that are still inside the bounds. The archives hold the newest solution first, so they are read in reverse to keep the order in
+    // which the solutions were found.
+    std::vector<Solution> retained;                                     // Solutions inside the bounds, oldest first
+    std::vector<Candidate> moved;                                       // Non-dominated solutions that have to move, newest first
+    for (const std::vector<Solution>* archive : { &m_Dom, &m_NonDom }) {
+        for (auto solution = archive->rbegin(); solution != archive->rend(); ++solution) {
+            const std::vector<double> inside = clampToBounds(solution->X);
+            if (inside == solution->X) {
+                retained.push_back(*solution);
+            }
+            else if (archive == &m_NonDom) {
+                moved.insert(moved.begin(), Candidate{ ApplyParameterGroup(inside), {} });
+            }
+        }
+    }
+
+    // Nothing else changes if every solution is still inside the bounds
+    if (retained.size() == m_Dom.size() + m_NonDom.size()) {
+        return false;
+    }
+
+    // Rebuild the archives from the solutions that remain
+    m_NonDom.clear();
+    m_Dom.clear();
+    for (const Solution& solution : retained) {
+        UpdateArchive(solution.X, solution.F);
+    }
+
+    // Solve the moved solutions next, within the remaining budget
+    if (!moved.empty()) {
+        const int minimum = m_NonDom.empty() ? 1 : 0;
+        const std::size_t limit = std::max(minimum, m_maxiter - m_CurIter);
+        if (moved.size() > limit) { moved.resize(limit); }
+        m_Candidates = std::move(moved);
+    }
+    return true;
 }
 
 /**************************************************************************************************************************************************************
 Optimize()
 
-Search for the Pareto front using PADDS.
+Search for the Pareto front using PADDS. Parallel PADDS uses the same procedure, but creates its candidates differently.
+
+The search is checkpointed before and after each set of candidates is solved. When warm starting, the previous model solves are loaded into the cache, the
+archives are rebuilt from the checkpoint, and candidates that were interrupted are solved before the search continues. The cache is only checked if caching is
+enabled in the input file; otherwise the interrupted candidates are solved again.
 **************************************************************************************************************************************************************/
 void PADDS::Optimize(void) {
 
-    // Validate the setup, configure the workers and write the setup
+    // Validate the setup, configure the workers, and start or resume the search
     BeginAnalysis();
 
-    // Number of initial solutions. User-specified initial solutions count towards the budget (per B. Tolson), and the random initial solutions are limited
-    // to the remaining budget.
-    int numInit = std::min((int)m_Init.size(), m_maxiter);
-    int its = (int)(0.005 * m_maxiter);
-    if (its < 5) its = 5;
-    its = std::min(its, m_maxiter - numInit);
+    // Solve the initial solutions of a new search, or the interrupted candidates of a resumed search
+    if (!m_Candidates.empty()) {
+        const int solvesBefore = m_NumSolves;
+        EvaluateCandidates(m_bResumed);
 
-    // Create the initial solutions: the user-specified solutions followed by the random solutions
-    std::vector<std::vector<double>> samples;
-    for (int i = 0; i < numInit; i++) {
-        samples.push_back(ApplyParameterGroup(m_Init[i]));
-    }
-    for (int i = 0; i < its; i++) {
-        samples.push_back(RandomSolution());
+        // Count the solves that were needed to finish the interrupted candidates, for the ending metrics
+        if (m_bResumed) { m_ResumedSolves = m_NumSolves - solvesBefore; }
     }
 
-    // Solve the initial solutions together, then add them to the archive in order
-    std::vector<std::vector<double>> objectives = Evaluate(samples);
-
-    bool bRecorded = false;
-    for (size_t i = 0; i < samples.size(); i++) {
-        m_CurIter++;
-        int result = UpdateArchive(samples[i], objectives[i]);
-        bRecorded = false;
-        if (result == ARCHIVE_NON_DOM) {
-            WriteArchiveRecord(m_CurIter, (double)(m_maxiter - m_CurIter));
-            bRecorded = true;
+    // Main loop. A finished search that was resumed without a larger budget goes straight past it.
+    bool stopRequested = false;                                         // true if the user asked OSTRICH to stop early
+    while (m_CurIter < m_maxiter) {
+        if (IsQuit()) {
+            stopRequested = true;
+            break;
         }
+
+        // Generate the next candidates from the archive, then solve them and update the archive
+        m_Candidates = GenerateCandidates();
+        EvaluateCandidates(false);
     }
 
-    // Number of evaluations remaining for the DDS search
-    int iLeft = m_maxiter - its - numInit;
-
-    // Calculating selection metric Z
-    Calc_Z();
-
-    // Main loop
-    FILE* pPnFile = fopen("OstPADDSPn.txt", "w");
-    fprintf(pPnFile, "EVAL  Pn\n");
-    fclose(pPnFile);
-
-    for (int i = 1; i < iLeft + 1; i++) {
-        if (IsQuit() == true) { break; }
-
-        // Select the solution to perturb
-        Solution sbest = SelectParent();
-
-        // DDS perturbation probability
-        double Pn = 1 - log10((double)i) / log10((double)iLeft);
-
-        pPnFile = fopen("OstPADDSPn.txt", "a");
-        fprintf(pPnFile, "%04d  %E\n", i, Pn);
-        fclose(pPnFile);
-
-        // Perturb the selected solution and solve the candidate
-        Solution stest = PerturbSolution(sbest, Pn);
-        stest.F = Evaluate(std::vector<std::vector<double>>{ stest.X })[0];
-
-        // Add the candidate to the archives
-        bRecorded = ProcessCandidate(stest, sbest);
+    // Record the final state of the search. A search that was stopped early is left pending, so that it can be resumed.
+    if (!m_bCheckpointEvaluated) {
+        RecordFinalArchive();
+        if (!stopRequested) { WriteCheckpointEvaluated(); }
     }
 
-    // Terminate the secondary workers and let them clean up.
+    // Mark the checkpoint as the end of the analysis, unless a resumed analysis was already complete and made no further evaluations
+    if (!m_bCheckpointComplete && !stopRequested) {
+        WriteCheckpointComplete();
+    }
+
+    // Terminate the secondary workers and let them clean up
     TerminateWorkers();
-
-    // Write the final non-dominated archive, if it was not written after the last evaluation
-    if (bRecorded == false) {
-        WriteArchiveRecord(m_maxiter, 0.00);
-    }
 
     // Write algorithm metrics
     WriteEndingMetrics();
 
 } /* end Optimize() */
+
+/**************************************************************************************************************************************************************
+CreateInitialCandidates()
+
+Creates the initial solutions: the user-specified solutions followed by random solutions. The user-specified solutions count towards the budget (per B. Tolson),
+and the random solutions are limited to the remaining budget.
+**************************************************************************************************************************************************************/
+std::vector<PADDS::Candidate> PADDS::CreateInitialCandidates(void) {
+
+    // Number of user-specified solutions, then the number of random solutions
+    const int numInit = std::min(static_cast<int>(m_Init.size()), m_maxiter);
+    int its = std::max(5, static_cast<int>(0.005 * m_maxiter));
+    its = std::min(its, m_maxiter - numInit);
+
+    // Create the solutions in order. They have no parent solution.
+    std::vector<Candidate> candidates;
+    for (int i = 0; i < numInit; i++) {
+        candidates.push_back(Candidate{ ApplyParameterGroup(m_Init[i]), {} });
+    }
+    for (int i = 0; i < its; i++) {
+        candidates.push_back(Candidate{ RandomSolution(), {} });
+    }
+    return candidates;
+}
+
+/**************************************************************************************************************************************************************
+GenerateCandidates()
+
+Generates the next candidate by perturbing a solution from the non-dominated archive. Each candidate depends on the result of the one before it, so only one is
+generated at a time.
+**************************************************************************************************************************************************************/
+std::vector<PADDS::Candidate> PADDS::GenerateCandidates(void) {
+
+    // Position within the DDS search, which begins after the initial solutions
+    const int evaluation = m_CurIter - m_InitialEvaluations + 1;
+    const int searchEvaluations = m_maxiter - m_InitialEvaluations;
+
+    // Select the solution to perturb
+    Solution sbest = SelectParent();
+
+    // DDS perturbation probability, which decreases as the budget is used
+    const double Pn = 1 - log10((double)evaluation) / log10((double)searchEvaluations);
+    WritePerturbationProbability(evaluation, Pn);
+
+    // Perturb the selected solution. Its objectives are kept, to compare with those of the candidate.
+    const Solution stest = PerturbSolution(sbest, Pn);
+    return { Candidate{ stest.X, sbest.F } };
+}
+
+/**************************************************************************************************************************************************************
+RecordFinalArchive()
+
+Writes the final non-dominated archive to the run record, if it was not written after the last evaluation.
+**************************************************************************************************************************************************************/
+void PADDS::RecordFinalArchive(void) {
+
+    if (!IsIterationRecorded(m_CurIter)) {
+        WriteArchiveRecord(m_CurIter, static_cast<double>(std::max(0, m_maxiter - m_CurIter)));
+    }
+}
 
 /**************************************************************************************************************************************************************
 RandomSolution()
@@ -379,41 +707,81 @@ PADDS::Solution PADDS::PerturbSolution(Solution& sbest, double Pn) {
 }
 
 /**************************************************************************************************************************************************************
-ProcessCandidate()
+EvaluateCandidates()
 
-Add a solved candidate to the archives, given the solution it was generated from. Returns true if a new non-dominated solution was found and the run
-record was written.
+Checkpoints the candidates, solves them together, and adds them to the archives in the order they were generated. The non-dominated archive is recorded each
+time a new non-dominated solution is found. If checkRecords is true, which is used when interrupted candidates are solved again, an evaluation that was already
+recorded before the interruption is not recorded twice.
 **************************************************************************************************************************************************************/
-bool PADDS::ProcessCandidate(Solution& stest, Solution& sbest) {
+void PADDS::EvaluateCandidates(bool checkRecords) {
 
-    bool bRecorded = false;
-    m_CurIter++;
+    // Checkpoint the candidates, so that they can be solved again if the search is interrupted
+    WriteCheckpointCandidates();
 
-    // Check to see if the selected solution dominates the candidate
-    if (dominion_status(stest.F, sbest.F) == 2) {
-        m_dominance_flag = -1;
-        UpdateArchive(stest.X, stest.F);
+    // Solve every candidate. Solves found in the cache are not repeated if caching is enabled.
+    std::vector<std::vector<double>> samples;
+    for (const Candidate& candidate : m_Candidates) {
+        samples.push_back(candidate.X);
     }
-    else {
-        // Check to see if the candidate duplicates a non-dominated solution. If so, discard it.
-        if (IsDuplicate(stest.F)) {
-            m_dominance_flag = 0;
-            m_NumDuplicates++;
-        }
-        else {
-            int result = UpdateArchive(stest.X, stest.F);
-            if (result == ARCHIVE_NON_DOM) {
-                WriteArchiveRecord(m_CurIter, (double)(m_maxiter - m_CurIter));
-                bRecorded = true;
-            }
+    const std::vector<std::vector<double>> objectives = Evaluate(samples);
+
+    // The first set holds the initial solutions
+    if (m_CurIter == 0) { m_InitialEvaluations = static_cast<int>(m_Candidates.size()); }
+
+    // Add the results to the archives in order
+    bool updateMetric = false;                                          // true if the selection metric has to be updated after the set
+    for (std::size_t entryCandidate = 0; entryCandidate < m_Candidates.size(); entryCandidate++) {
+        Candidate& candidate = m_Candidates[entryCandidate];
+        const bool isNonDominated = AddToArchives(candidate, objectives[entryCandidate]);
+
+        // Record the archive, unless it was recorded before the search was interrupted
+        if (isNonDominated && (!checkRecords || !IsIterationRecorded(m_CurIter))) {
+            WriteArchiveRecord(m_CurIter, static_cast<double>(std::max(0, m_maxiter - m_CurIter)));
         }
 
-        if (m_dominance_flag != -1) {
+        // Update the selection metric. Solutions without a parent only need it once, after the whole set.
+        if (candidate.parentF.empty()) {
+            updateMetric = true;
+        }
+        else if (m_dominance_flag != -1) {
             Calc_Z();
         }
     }
+    if (updateMetric) { Calc_Z(); }
 
-    return bRecorded;
+    // Checkpoint the results, which marks the candidates as finished
+    WriteCheckpointResults(objectives);
+    m_Candidates.clear();
+}
+
+/**************************************************************************************************************************************************************
+AddToArchives()
+
+Counts a solved candidate and adds it to the archives. A candidate generated from another solution is first compared with that solution, which sets the dominance
+flag, and is discarded if it duplicates a non-dominated solution. Returns true if the candidate is a new non-dominated solution.
+
+This is used both by the search and to rebuild the archives when warm starting, so it writes no output.
+**************************************************************************************************************************************************************/
+bool PADDS::AddToArchives(Candidate& candidate, std::vector<double> F) {
+
+    m_CurIter++;
+
+    // Initial solutions have no parent, and are only compared with the archive
+    if (!candidate.parentF.empty()) {
+        if (dominion_status(F, candidate.parentF) == 2) {
+            // The parent dominates the candidate, so the next parent is selected using the selection metric
+            m_dominance_flag = -1;
+        }
+        else if (IsDuplicate(F)) {
+            // The candidate duplicates a non-dominated solution. Discard it.
+            m_dominance_flag = 0;
+            m_NumDuplicates++;
+            return false;
+        }
+    }
+
+    // Add the candidate to the dominated or non-dominated archive
+    return UpdateArchive(candidate.X, F) == ARCHIVE_NON_DOM;
 }
 
 /**************************************************************************************************************************************************************
@@ -1278,6 +1646,492 @@ void PADDS::stream(double* regionLow, double* regionUp, double** points, int npo
 }
 
 /**************************************************************************************************************************************************************
+CheckpointStem()
+
+Returns the stem of the checkpoint file name. PADDS and parallel PADDS use different names, so that neither resumes from the checkpoint of the other.
+**************************************************************************************************************************************************************/
+std::string PADDS::CheckpointStem(void) {
+    return std::format("Ost{}Search_", m_CheckpointName);
+}
+
+/**************************************************************************************************************************************************************
+CheckpointHeader()
+
+Returns the first keyword of the checkpoint file, which identifies its format.
+**************************************************************************************************************************************************************/
+std::string PADDS::CheckpointHeader(void) {
+    return std::format("Ostrich{}Checkpoint", m_CheckpointName);
+}
+
+/**************************************************************************************************************************************************************
+CheckpointPath()
+
+Returns the path of the checkpoint file.
+**************************************************************************************************************************************************************/
+std::filesystem::path PADDS::CheckpointPath(void) {
+    return NumberedFilePath(CheckpointStem(), kSearch, kCheckpointExtension);
+}
+
+/**************************************************************************************************************************************************************
+CheckpointsExist()
+
+Returns true if the checkpoint file of a search is in the working directory.
+**************************************************************************************************************************************************************/
+bool PADDS::CheckpointsExist(void) {
+    return !ListNumberedFiles(CheckpointStem(), kCheckpointExtension).empty();
+}
+
+/**************************************************************************************************************************************************************
+ObjectiveNames()
+
+Returns the observation group of each objective, in the order used by every solution. The checkpoint records these names so that a warm start can confirm that
+the objectives have not changed.
+**************************************************************************************************************************************************************/
+std::vector<std::string> PADDS::ObjectiveNames(void) {
+
+    std::vector<std::string> names;
+    for (int entryObjective = 0; entryObjective < m_num_objs; entryObjective++) {
+        names.emplace_back(m_pObsGroup->GetGroup(entryObjective));
+    }
+    return names;
+}
+
+/**************************************************************************************************************************************************************
+AppendToCheckpoint()
+
+Appends a section to the checkpoint file. The section starts on a new line, in case an interrupted update left a partial line at the end of the file. A
+checkpoint is not required to continue the search, so a failure is logged and the search carries on. Returns true if the section was written.
+**************************************************************************************************************************************************************/
+bool PADDS::AppendToCheckpoint(const std::string& section) {
+
+    // Write the whole section at once, then close the file so that it is on disk before any model is solved
+    std::ofstream file(CheckpointPath(), std::ios::out | std::ios::app);
+    file << '\n' << section;
+    file.close();
+
+    // Report a file that could not be opened or written
+    if (!file) {
+        LogError(ERR_FILE_IO, std::format("Unable to update the {} checkpoint {}", m_SetupName, CheckpointPath().string()).c_str());
+        return false;
+    }
+    return true;
+}
+
+/**************************************************************************************************************************************************************
+Checkpoint writing helpers
+
+These format the parts of the checkpoint that are used by more than one section.
+**************************************************************************************************************************************************************/
+namespace {
+
+/**************************************************************************************************************************************************************
+FormatNames()
+
+Returns a keyword followed by a list of names, as one line.
+**************************************************************************************************************************************************************/
+std::string FormatNames(std::string_view keyword, const std::vector<std::string>& names) {
+
+    std::string line(keyword);
+    for (const std::string& name : names) {
+        line += " " + name;
+    }
+    return line + "\n";
+}
+
+/**************************************************************************************************************************************************************
+FormatArchive()
+
+Returns the solutions of an archive, one per line in archive order. Each line holds the keyword, the index of the solution, its objectives and its parameters.
+**************************************************************************************************************************************************************/
+std::string FormatArchive(std::string_view keyword, const std::vector<PaddsSolution>& archive) {
+
+    std::string text;
+    for (std::size_t entry = 0; entry < archive.size(); entry++) {
+        text += std::format("{} {} {} {}\n", keyword, entry, FormatRoundTrip(archive[entry].F), FormatRoundTrip(archive[entry].X));
+    }
+    return text;
+}
+
+} // namespace
+
+
+/**************************************************************************************************************************************************************
+WriteCheckpointPending()
+
+Writes the settings of the analysis, the parameters with their bounds, the objectives, and the state of the search. This is written once when the search starts,
+which creates the file, and once each time the search is resumed. When reading, the last pending section replaces the state built up before it. The section ends
+with EndPending; a section without it is ignored.
+**************************************************************************************************************************************************************/
+void PADDS::WriteCheckpointPending(void) {
+
+    // A new file starts by identifying the file format and the step
+    std::string text;
+    if (!CheckpointsExist()) {
+        text += std::format("{} {}\n", CheckpointHeader(), kCheckpointVersion);
+        text += std::format("Search {}\n", kSearch);
+    }
+    text += "BeginPending\n";
+
+    // Settings of the analysis, using the same keywords as the input file
+    text += std::format("MaxIterations {}\n", m_maxiter);
+    text += std::format("PerturbationValue {}\n", m_fraction1);
+    text += std::format("SelectionMetric {}\n", SelectionMetricKeyword(m_Select_metric));
+
+    // The batch size is set by the number of processes, not by the input file. PADDS solves one candidate at a time and does not use it.
+    if (m_BatchSize > 0) {
+        text += std::format("BatchSize {}\n", m_BatchSize);
+    }
+
+    // Parameters with their bounds, then the objectives, in the order used by the solutions
+    text += FormatNames("Parameters", ParameterNames());
+    text += "LowerBounds " + FormatRoundTrip(m_S_min) + "\n";
+    text += "UpperBounds " + FormatRoundTrip(m_S_max) + "\n";
+    text += FormatNames("Objectives", ObjectiveNames());
+
+    // State of the search
+    text += std::format("Evaluations {}\n", m_CurIter);
+    text += std::format("InitialEvaluations {}\n", m_InitialEvaluations);
+    text += std::format("Duplicates {}\n", m_NumDuplicates);
+    text += std::format("DominanceFlag {}\n", m_dominance_flag);
+
+    // Archives, which are empty before the first evaluation
+    text += FormatArchive("NonDominated", m_NonDom);
+    text += FormatArchive("Dominated", m_Dom);
+    text += "EndPending\n";
+    AppendToCheckpoint(text);
+
+    // The search is under way, so it is no longer marked as finished
+    m_bCheckpointEvaluated = false;
+    m_bCheckpointComplete = false;
+}
+
+/**************************************************************************************************************************************************************
+WriteCheckpointCandidates()
+
+Appends the candidates that are about to be solved. The section is numbered with the evaluation of its first candidate. A candidate generated from another
+solution is followed by the objectives of that solution, which are needed to process its result.
+**************************************************************************************************************************************************************/
+void PADDS::WriteCheckpointCandidates(void) {
+
+    // Number the section by its first evaluation
+    std::string text = std::format("BeginCandidates {}\n", m_CurIter + 1);
+
+    // Write each candidate, identified by its index in the set
+    for (std::size_t entryCandidate = 0; entryCandidate < m_Candidates.size(); entryCandidate++) {
+        const Candidate& candidate = m_Candidates[entryCandidate];
+        text += std::format("Candidate {} {}\n", entryCandidate, FormatRoundTrip(candidate.X));
+
+        // Initial solutions have no parent
+        if (!candidate.parentF.empty()) {
+            text += std::format("Parent {} {}\n", entryCandidate, FormatRoundTrip(candidate.parentF));
+        }
+    }
+
+    // Close the section, which marks the candidates as usable
+    text += "EndCandidates\n";
+    AppendToCheckpoint(text);
+}
+
+/**************************************************************************************************************************************************************
+WriteCheckpointResults()
+
+Appends the objectives of the candidates, once they have been solved and recorded. The archives are not written, since they follow from the objectives.
+**************************************************************************************************************************************************************/
+void PADDS::WriteCheckpointResults(const std::vector<std::vector<double>>& objectives) {
+
+    // Number the section by its first evaluation, to match the candidates. The evaluations have already been counted.
+    std::string text = std::format("BeginResults {}\n", m_CurIter - static_cast<int>(objectives.size()) + 1);
+
+    // Write the objectives of each candidate on their own line, identified by the index of the candidate
+    for (std::size_t entryCandidate = 0; entryCandidate < objectives.size(); entryCandidate++) {
+        text += std::format("Objectives {} {}\n", entryCandidate, FormatRoundTrip(objectives[entryCandidate]));
+    }
+
+    // Close the section, which marks the candidates as finished
+    text += "EndResults\n";
+    AppendToCheckpoint(text);
+}
+
+/**************************************************************************************************************************************************************
+WriteCheckpointEvaluated()
+
+Appends the final result of the search, once the search has ended and been recorded.
+**************************************************************************************************************************************************************/
+void PADDS::WriteCheckpointEvaluated(void) {
+
+    // The non-dominated solutions are written for the reader's benefit; when resuming they are rebuilt from the results
+    std::string text = "BeginEvaluated\n";
+    text += std::format("Evaluations {}\n", m_CurIter);
+    text += FormatArchive("NonDominated", m_NonDom);
+    text += "EndEvaluated\n";
+
+    // Remember that the result is in the file
+    m_bCheckpointEvaluated = AppendToCheckpoint(text);
+}
+
+/**************************************************************************************************************************************************************
+WriteCheckpointComplete()
+
+Appends the completion marker, once the analysis has ended.
+**************************************************************************************************************************************************************/
+void PADDS::WriteCheckpointComplete(void) {
+    m_bCheckpointComplete = AppendToCheckpoint("Complete\n");
+}
+
+
+/**************************************************************************************************************************************************************
+Checkpoint reading helpers
+
+Each function reads one line of the checkpoint file, given the values that follow its keyword. They report values that are malformed.
+**************************************************************************************************************************************************************/
+namespace {
+
+/**************************************************************************************************************************************************************
+ReadIndexedValues()
+
+Reads a line that holds an index followed by numbers. Lines are written in order, so the index must be the expected one. Returns nothing if the index is not the
+expected one, if there are not the expected number of values, or if any value is not a number.
+**************************************************************************************************************************************************************/
+std::optional<std::vector<double>> ReadIndexedValues(std::span<const std::string> values, std::size_t expectedIndex, std::size_t expectedCount) {
+
+    // Check the index and the number of values before converting them
+    if (values.size() != expectedCount + 1 || ParseInt(values[0]) != static_cast<int>(expectedIndex)) {
+        return std::nullopt;
+    }
+    return ParseDoubles(values.subspan(1));
+}
+
+/**************************************************************************************************************************************************************
+ReadArchivedSolution()
+
+Reads a line that holds an archived solution, and adds it to the archive. The parameter and objective names come first in the pending section, so the number of
+values is known. Returns false if the line is malformed.
+**************************************************************************************************************************************************************/
+bool ReadArchivedSolution(std::span<const std::string> values, const PaddsCheckpoint& checkpoint, std::vector<PaddsSolution>& archive) {
+
+    // The objectives come first, followed by the parameters
+    const std::size_t numberOfObjectives = checkpoint.objectiveNames.size();
+    const std::size_t numberOfValues = numberOfObjectives + checkpoint.parameterNames.size();
+    const std::optional<std::vector<double>> numbers = ReadIndexedValues(values, archive.size(), numberOfValues);
+    if (!numbers) { return false; }
+
+    // Separate the objectives and the parameters
+    PaddsSolution solution;
+    solution.F.assign(numbers->begin(), numbers->begin() + numberOfObjectives);
+    solution.X.assign(numbers->begin() + numberOfObjectives, numbers->end());
+    archive.push_back(std::move(solution));
+    return true;
+}
+
+/**************************************************************************************************************************************************************
+ReadPendingValue()
+
+Reads a line of the pending section into the checkpoint. Returns false if the keyword is unknown or the value is malformed.
+**************************************************************************************************************************************************************/
+bool ReadPendingValue(const std::string& key, std::span<const std::string> values, PaddsCheckpoint& checkpoint) {
+
+    // Names are kept as text
+    if (key == "Parameters" || key == "Objectives") {
+        std::vector<std::string>& names = (key == "Parameters") ? checkpoint.parameterNames : checkpoint.objectiveNames;
+        names.assign(values.begin(), values.end());
+        return !names.empty();
+    }
+    if (key == "SelectionMetric") {
+        checkpoint.selectionMetric = values.empty() ? "" : values[0];
+        return !values.empty();
+    }
+
+    // Bounds hold one value per parameter
+    if (key == "LowerBounds" || key == "UpperBounds") {
+        std::optional<std::vector<double>> bounds = ParseDoubles(values);
+        if (!bounds) { return false; }
+        ((key == "LowerBounds") ? checkpoint.lowerBounds : checkpoint.upperBounds) = std::move(*bounds);
+        return true;
+    }
+
+    // Archived solutions
+    if (key == "NonDominated") { return ReadArchivedSolution(values, checkpoint, checkpoint.nonDominated); }
+    if (key == "Dominated") { return ReadArchivedSolution(values, checkpoint, checkpoint.dominated); }
+
+    // The perturbation value is the only other line that is not a whole number
+    if (key == "PerturbationValue") {
+        const std::optional<double> value = values.empty() ? std::nullopt : ParseDouble(values[0]);
+        checkpoint.perturbation = value.value_or(0.0);
+        return value.has_value();
+    }
+
+    // All other lines hold a single whole number
+    const std::optional<int> value = values.empty() ? std::nullopt : ParseInt(values[0]);
+    if (!value) { return false; }
+
+    // Settings of the analysis
+    if (key == "MaxIterations") { checkpoint.maxIterations = *value; }
+    else if (key == "BatchSize") { checkpoint.batchSize = *value; }
+
+    // State of the search
+    else if (key == "Evaluations") { checkpoint.evaluations = *value; }
+    else if (key == "InitialEvaluations") { checkpoint.initialEvaluations = *value; }
+    else if (key == "Duplicates") { checkpoint.duplicates = *value; }
+    else if (key == "DominanceFlag") { checkpoint.dominanceFlag = *value; }
+
+    // The keyword is not part of the pending section
+    else { return false; }
+    return true;
+}
+
+} // namespace
+
+
+/**************************************************************************************************************************************************************
+ReadCheckpointFile()
+
+Reads the checkpoint file. The state in the last pending section is returned with the results that follow it, which RestoreCheckpoint() adds to the archives.
+Returns nothing if the file is not a checkpoint of this version, has no complete pending section, or is inconsistent.
+
+A section only takes effect once its end line is read, so a section that was interrupted while it was being written is ignored.
+**************************************************************************************************************************************************************/
+std::optional<PaddsCheckpoint> PADDS::ReadCheckpointFile(void) {
+
+    // Open the file
+    std::ifstream file(CheckpointPath());
+    if (!file) { return std::nullopt; }
+
+    // Sections of the file
+    enum class Section { None, Pending, Candidates, Results, Evaluated };
+
+    // The checkpoint being read, and the values of the current section. The values are discarded if the section is never closed.
+    PaddsCheckpoint checkpoint;                                         // Contents up to the last complete section
+    PaddsCheckpoint pending;                                            // Pending section being read
+    std::vector<PaddsCandidate> candidates;                             // Candidates being read
+    std::vector<std::vector<double>> objectives;                        // Objectives being read
+
+    // State of the reader
+    Section section = Section::None;                                    // Section the current line belongs to
+    int version = 0;                                                    // Version of the file format
+    int evaluations = 0;                                                // Number of evaluations with results so far
+    bool started = false;                                               // true once a pending section has been read
+    bool valid = true;                                                  // false if any line of the current section was malformed
+    std::optional<int> firstEvaluation;                                 // Evaluation number of the current candidates or results section
+
+    // Read the file one line at a time
+    const std::string header = CheckpointHeader();
+    for (std::string line; std::getline(file, line);) {
+
+        // Split the line into its keyword and values, skipping blank lines
+        const std::vector<std::string> tokens = SplitTokens(line);
+        if (tokens.empty()) { continue; }
+        const std::string& key = tokens[0];
+        const std::span<const std::string> values = std::span(tokens).subspan(1);
+
+        // File identification. An unreadable version is left as zero and rejected below.
+        if (key == header) {
+            version = values.empty() ? 0 : ParseInt(values[0]).value_or(0);
+
+        // Start of a section. Anything left from an earlier section that was not closed is discarded.
+        } else if (key == "BeginPending") {
+            section = Section::Pending;
+            pending = PaddsCheckpoint{};
+            valid = true;
+        } else if (key == "BeginCandidates" || key == "BeginResults") {
+            section = (key == "BeginCandidates") ? Section::Candidates : Section::Results;
+            firstEvaluation = values.empty() ? std::nullopt : ParseInt(values[0]);
+            candidates.clear();
+            objectives.clear();
+            valid = true;
+        } else if (key == "BeginEvaluated") {
+            section = Section::Evaluated;                               // The result is rebuilt from the objectives, so its lines are not needed
+            valid = true;
+
+        // End of the pending section, which replaces everything read so far
+        } else if (key == "EndPending" && section == Section::Pending) {
+            // The bounds must hold one value per parameter, and there must be at least one parameter and one objective
+            const std::size_t numberOfParameters = pending.parameterNames.size();
+            if (!valid || numberOfParameters == 0 || pending.objectiveNames.empty() || pending.lowerBounds.size() != numberOfParameters ||
+                pending.upperBounds.size() != numberOfParameters) {
+                return std::nullopt;
+            }
+            checkpoint = std::move(pending);
+            evaluations = checkpoint.evaluations;
+            started = true;
+            section = Section::None;
+
+        // End of the candidates, which are now waiting for their results
+        } else if (key == "EndCandidates" && section == Section::Candidates) {
+            if (!started || !valid || firstEvaluation != evaluations + 1) { return std::nullopt; }
+            checkpoint.candidates = candidates;
+            section = Section::None;
+
+        // End of the results. There must be a line of objectives for every waiting candidate.
+        } else if (key == "EndResults" && section == Section::Results) {
+            if (!valid || firstEvaluation != evaluations + 1 || objectives.size() != checkpoint.candidates.size()) { return std::nullopt; }
+
+            // The candidates are finished
+            evaluations += static_cast<int>(objectives.size());
+            checkpoint.solvedSets.push_back(PaddsSolvedSet{ std::move(checkpoint.candidates), objectives });
+            checkpoint.candidates.clear();
+            section = Section::None;
+
+        // End of the search, followed by the completion marker
+        } else if (key == "EndEvaluated" && section == Section::Evaluated) {
+            checkpoint.status = PaddsCheckpointStatus::Evaluated;
+            section = Section::None;
+        } else if (key == "Complete" && section == Section::None) {
+            // The marker only counts after the final result
+            if (checkpoint.status == PaddsCheckpointStatus::Evaluated) { checkpoint.status = PaddsCheckpointStatus::Complete; }
+
+        // Values of the pending section
+        } else if (section == Section::Pending) {
+            valid = valid && ReadPendingValue(key, values, pending);
+
+        // Values of the candidates section
+        } else if (section == Section::Candidates) {
+            if (key == "Candidate") {
+                // The parameters of the next candidate
+                std::optional<std::vector<double>> parameters = ReadIndexedValues(values, candidates.size(), checkpoint.parameterNames.size());
+                valid = valid && parameters;
+                if (valid) { candidates.push_back(PaddsCandidate{ std::move(*parameters), {} }); }
+            } else {
+                // The objectives of the solution that the last candidate was generated from
+                valid = valid && key == "Parent" && !candidates.empty();
+                std::optional<std::vector<double>> parent;
+                if (valid) { parent = ReadIndexedValues(values, candidates.size() - 1, checkpoint.objectiveNames.size()); }
+                valid = valid && parent;
+                if (valid) { candidates.back().parentF = std::move(*parent); }
+            }
+
+        // Values of the results section
+        } else if (section == Section::Results) {
+            // The objectives of the next candidate
+            std::optional<std::vector<double>> result = ReadIndexedValues(values, objectives.size(), checkpoint.objectiveNames.size());
+            valid = valid && key == "Objectives" && result;
+            if (valid) { objectives.push_back(std::move(*result)); }
+        }
+
+        // Any other line is part of the final result, or was left by an interrupted update, and is ignored
+    }
+
+    // The file must be this version of the format, with a complete pending section
+    if (version != kCheckpointVersion || !started) { return std::nullopt; }
+
+    // Return the checkpoint to the calling function
+    checkpoint.file = CheckpointPath();
+    return checkpoint;
+}
+
+/**************************************************************************************************************************************************************
+WritePerturbationProbability()
+
+Appends the perturbation probability of a search evaluation to OstPADDSPn.txt.
+**************************************************************************************************************************************************************/
+void PADDS::WritePerturbationProbability(int evaluation, double Pn) {
+
+    if (FILE* pPnFile = fopen("OstPADDSPn.txt", "a")) {
+        fprintf(pPnFile, "%04d  %E\n", evaluation, Pn);
+        fclose(pPnFile);
+    }
+}
+
+/**************************************************************************************************************************************************************
 GetSelectionMetricString()
 
 Get the description of the selection metric
@@ -1430,6 +2284,26 @@ void PADDS::WriteEndingMetrics(void) {
         fprintf(pFile, "Batch Size              : %d\n", m_BatchSize);
     }
     fprintf(pFile, "Total Evals             : %d\n", m_NumSolves);
+
+    // Describe how the search resumed, if it was warm started
+    if (m_bResumed) {
+        // Evaluation the search resumed from, and the state of its checkpoint
+        std::string text = std::format("Warm Start              : Resumed after evaluation {} ({})\n", m_ResumedEvaluation, CheckpointStatusName(m_ResumedStatus));
+
+        // Model solves needed to finish the interrupted candidates. Fewer than the number of candidates means solves were found in the cache.
+        if (m_ResumedSolves >= 0) {
+            text += std::format("Warm Start Model Solves : {} of {} candidates solved to finish the interrupted evaluations\n", m_ResumedSolves,
+                                m_ResumedCandidates);
+        }
+
+        // Differences between the previous analysis and the current input file
+        for (const std::string& warmStartNote : m_WarmStartNotes) {
+            text += std::format("Warm Start Note         : {}\n", warmStartNote);
+        }
+
+        // Write the warm start description with the other algorithm metrics
+        fputs(text.c_str(), pFile);
+    }
 
     fclose(pFile);
 }

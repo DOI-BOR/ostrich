@@ -117,7 +117,7 @@
 										<p align="left">Initial Publication:</p>
 										<time class="time" datetime="2015-11-01">April 11, 2021</time>
 										<p align="left">Modified:</p>
-										<time class="time" datetime="2026-11-07">November 7, 2026</time>
+										<time class="time" datetime="2026-12-25">December 25, 2026</time>
 									</div>
 								</header>
 								<p align="justify">
@@ -186,7 +186,8 @@ End_DDSAU_Alg
 						consider a different threshold value or randomization setting without repeating the required independent DDS searches. Results from previous searches will be read from 
 						corresponding “OstModel0_DDS[M].txt” output files. A given independent search will be re-run if corresponding output files are missing or unreadable. All existing
 						“OstModel[N]_DDS[M].txt” and “OstOutput[N]_DDS[M].txt” files found in the OSTRICH launch directory will be deleted as part of DDS-AU initialization if this variable is
-						set to “no”. The default value for this variable is “no”.</li>
+						set to “no”. The default value for this variable is “no”. A new analysis does not start while the checkpoint file of an earlier one is present, so move or
+						delete OstDdsauAnalysis_0.txt before using ReviseAU, or use <a href="#warmstart">Warm Start</a> instead.</li>
 					</ul>
 					<p align="justify">
 						The following behaviors apply to the DDS-AU algorithm in the development version of OSTRICH:
@@ -197,10 +198,44 @@ End_DDSAU_Alg
 						<li><b>Output:</b> The run record in OstOutput0.txt lists the solution selected from each search along with the budget of the search, followed by
 						the best solution found by any search. The objective function of every model evaluation is also recorded in the OstModelN.txt file of the processor
 						that evaluated it.</li>
-						<li><b>Warm start:</b> The WarmStart option is not used by DDS-AU. The ReviseAU option should be used to re-use the results of previous searches.</li>
+						<li><b>Warm start:</b> Set OstrichWarmStart to yes to resume an interrupted or finished analysis (see <a href="#warmstart">Warm Start</a>).</li>
 						<li><b>Not yet supported:</b> Telescoping bounds (TelescopingStrategy) are not applied.</li>
 					</ul>
 					
+					<h1 id="warmstart">Warm Start</h1>
+					<p align="justify">
+						The DDS-AU algorithm supports checkpoint warm start. How to resume an analysis, and the behavior shared by every algorithm with checkpoint
+						warm start, are described in <a href="../solution/warm_start.html">Warm Start</a>. This section describes what is specific to the DDS-AU algorithm.
+					</p>
+					<p align="justify">
+						The whole analysis, with all of its searches, is a single step. It is checkpointed to one file, OstDdsauAnalysis_0.txt, which grows as the analysis progresses.
+						The sections of the file are:
+					</p>
+					<ul align="justify">
+						<li><b>Pending:</b> written when the analysis starts, and again each time it is resumed. Holds the settings, the parameters and bounds, and the budget of each search.</li>
+						<li><b>Candidates:</b> written before a set of candidates is solved, with the search that each candidate belongs to.</li>
+						<li><b>Results:</b> written once the candidates have been solved. Holds their objectives.</li>
+						<li><b>Evaluated and Complete:</b> written when the analysis ends. Evaluated holds the solution selected from each search.</li>
+					</ul>
+					<p align="justify">
+						OSTRICH reads the file from the top and rebuilds the analysis as it was when it stopped. Candidates without results are solved first, and at most this
+						one set of model runs is repeated. A finished analysis makes no new model runs unless it is extended.
+					</p>
+					<p align="justify">
+						Changes to the input file are reconciled as follows:
+					</p>
+					<ul align="justify">
+						<li><b>NumSearches:</b> Raising the value adds searches, including to an analysis that had finished. Lowering it drops the last searches.</li>
+						<li><b>Threshold, Randomize:</b> The solutions are selected again from the finished searches, without new model runs. A solution that changes is recorded again in OstOutput0.txt, and the last record of each search applies.</li>
+						<li><b>MinItersPerSearch, MaxItersPerSearch:</b> The new values only apply to added searches.</li>
+						<li><b>PerturbationValue, ParallelSearches:</b> The new values are used from then on.</li>
+						<li><b>Parameter bounds:</b> A search whose best solution is outside the new bounds is started again. Other evaluations outside the bounds cannot be selected.</li>
+					</ul>
+					<p align="justify">
+						The random number sequence is not continued from the interrupted analysis, so a resumed analysis is not identical to an uninterrupted one. Searches re-used by
+						ReviseAU are read again from their OstModel0_DDS[M].txt files, and are performed if a file is missing.
+					</p>
+
 					<h1>References</h1>
 					<p align="justify">
 						Tolson, B. A.,Shoemaker, C. A. 2008. Efficient prediction uncertainty approximation in the calibration of environmental simulation models. Water Resources 
