@@ -20,6 +20,7 @@ DiffMinIncrement).
 
 // Include C++ classes
 #include <functional>
+#include <string>
 #include <vector>
 
 // Include custom classes
@@ -35,6 +36,12 @@ class OptMathClass2 {
         // Function used to evaluate a set of parameter alternatives and return their objectives (in the same order)
         typedef std::function<std::vector<double>(std::vector<std::vector<double>>)> Evaluator;
 
+        // Run-time metrics, which an algorithm saves and restores when it is warm started
+        struct Counters {
+            int gradients = 0;                                         // Number of gradient calculations
+            int derivatives = 0;                                       // Number of evaluations used to compute derivatives
+        };
+
         // Define constructors and destructors
         OptMathClass2(ParameterGroup* pParamGroup, Evaluator evaluator);
         ~OptMathClass2(void) { DBG_PRINT("OptMathClass2::DTOR"); Destroy(); }
@@ -46,6 +53,11 @@ class OptMathClass2 {
 
         // Output functions
         void WriteMetrics(FILE* pFile);                                // Function to write the finite difference setup and metrics
+
+        // Warm start functions
+        std::string DescribeSettings(void);                            // Function to describe the settings on one line, to compare them between runs
+        Counters GetCounters(void);                                    // Function to get the metrics, to save them in a checkpoint
+        void SetCounters(const Counters& counters);                    // Function to set the metrics from a checkpoint
 
     private:
         // Configuration variables

@@ -117,7 +117,7 @@
 									<p align="left">Initial Publication:</p>
 									<time class="time" datetime="2015-11-01">April 11, 2021</time>
 									<p align="left">Modified:</p>
-									<time class="time" datetime="2026-11-07">November 7, 2026</time>
+									<time class="time" datetime="2026-12-25">December 25, 2026</time>
 								</div>
 							</header>
 							<p align="justify">
@@ -177,7 +177,46 @@ EndFletchReevesAlg
 							error is logged).</li>
 							<li><b>Output:</b> The objective function of every model evaluation is recorded in the OstModelN.txt file of the processor that evaluated it. The run
 							record reports the current solution and the change in the objective function (dObjFunc) after each iteration.</li>
+							<li><b>Warm start:</b> Set OstrichWarmStart to yes to resume an interrupted or finished analysis (see <a href="#warmstart">Warm Start</a>).</li>
 							<li><b>Calibration statistics:</b> When the WSSE objective function is used, regression statistics are not yet computed at the end of the analysis.</li>
+						</ul>
+
+						<h1 id="warmstart">Warm Start</h1>
+						<p align="justify">
+							The Fletcher-Reeves algorithm supports checkpoint warm start. How to resume an analysis, and the behavior shared by every algorithm with
+							checkpoint warm start, are described in <a href="../solution/warm_start.html">Warm Start</a>. This section describes what is specific to the
+							Fletcher-Reeves algorithm.
+						</p>
+						<p align="justify">
+							The analysis is checkpointed every iteration to OstFletchIteration_&lt;i&gt;.txt, where &lt;i&gt; is the iteration number. Iteration zero
+							solves the initial parameter values and calculates their gradient. The sections of the file are:
+						</p>
+						<ul align="justify">
+							<li><b>Pending:</b> written when the iteration starts. Holds the settings, the parameters and bounds, and the current solution, search
+							directions and counters carried into the iteration.</li>
+							<li><b>Solves:</b> appended after each batch of model runs (a gradient calculation or a step of the line search). Each Sample line holds an
+							objective followed by the parameter values.</li>
+							<li><b>Evaluated:</b> appended once the iteration has been recorded. Holds the solution, search directions and counters for the next
+							iteration.</li>
+							<li><b>Complete:</b> appended to the file of the last iteration when the analysis ends.</li>
+						</ul>
+						<p align="justify">
+							An interrupted iteration is repeated from its start, but the batches of model runs in its file are not run again, so at most one batch is
+							repeated. The algorithm has no random elements, so an analysis resumed with the same settings gives the same results as one that was not
+							interrupted, for any number of processors. If caching is enabled, results reused from the OstModel files carry the precision of those files,
+							so the last digits may differ.
+						</p>
+						<p align="justify">
+							Changes to the input file are reconciled as follows:
+						</p>
+						<ul align="justify">
+							<li><b>MaxIterations, MaxStalls and ConvergenceVal:</b> The new values are used. Raising MaxIterations or MaxStalls, or lowering
+							ConvergenceVal, can continue an analysis that had finished.</li>
+							<li><b>Finite difference and line search settings:</b> The new settings are used from the first model run that was not finished. Finished
+							model runs of an interrupted iteration are kept only as long as the new settings lead to the same parameter values.</li>
+							<li><b>Parameter bounds:</b> An interrupted iteration is started again. The gradient is calculated again and the search restarts in the
+							steepest-descent direction. An analysis that had converged continues, up to MaxIterations, because convergence was judged with the old
+							bounds. If the current solution is outside the new bounds, it is moved inside them and solved again, even if no iterations are left.</li>
 						</ul>
 					</article>
 					
